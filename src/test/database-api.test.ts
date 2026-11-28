@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { FetcherError } from "../api/api"
 import {
     DatabaseUsage,
+    canCompact,
+    compactionSkippedForDisk,
     databaseErrorKind,
     defaultVacuumMode,
     getDatabaseUsage,
@@ -208,4 +210,27 @@ test("a compaction posts only the mode to its own endpoint, never a retention", 
     expect(init.method).toBe("POST")
     expect(JSON.parse(String(init.body))).toEqual({ vacuum_mode: "online" })
     expect((init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("example-token")
+})
+
+test("the compaction is offered only with both the recommendation and the route", () => {
+    expect(canCompact(usage({ vacuum_recommended: true, compact_available: true }))).toBe(true)
+    // a dashboard that recommends compacting but predates the route
+    expect(canCompact(usage({ vacuum_recommended: true }))).toBe(false)
+    expect(canCompact(usage({ vacuum_recommended: true, compact_available: false }))).toBe(false)
+    expect(canCompact(usage({ compact_available: true }))).toBe(false)
+    expect(canCompact(undefined)).toBe(false)
+})
+
+test("only a compaction that succeeded without space counts as skipped", () => {
+    const done = { ...job, state: "succeeded" as const, compact_only: true }
+    expect(compactionSkippedForDisk({ ...done, vacuum_skipped: "insufficient_disk" })).toBe(true)
+    expect(compactionSkippedForDisk(done)).toBe(false)
+    // a cleanup that skipped its compaction still deleted rows: not this case
+    expect(
+        compactionSkippedForDisk({
+            ...done,
+            compact_only: undefined,
+            vacuum_skipped: "insufficient_disk",
+        }),
+    ).toBe(false)
 })

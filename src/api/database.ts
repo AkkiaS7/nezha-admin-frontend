@@ -74,6 +74,11 @@ export interface DatabaseUsage {
      * restarting. Computed on every request; missing means false (older dashboards too).
      */
     vacuum_recommended?: boolean
+    /**
+     * The dashboard has POST /database/compact. Dashboards that only report
+     * vacuum_recommended lack the route; missing means false.
+     */
+    compact_available?: boolean
     /** Present only when retention_days was passed. */
     estimate?: HistoryCleanupEstimate
     job: DatabaseCleanupJob
@@ -132,6 +137,20 @@ export const startCompaction = (mode: CompactMode) =>
     fetcher<DatabaseCleanupJob>(FetcherMethod.POST, DATABASE_COMPACT_PATH, {
         vacuum_mode: mode,
     } satisfies DatabaseCompactRequest)
+
+/** The compaction alone is offered only where the server recommends it and has the route. */
+export function canCompact(usage: DatabaseUsage | undefined): boolean {
+    return usage?.vacuum_recommended === true && usage.compact_available === true
+}
+
+/** A compaction that "succeeded" without compacting because the disk was too small. */
+export function compactionSkippedForDisk(job: DatabaseCleanupJob): boolean {
+    return (
+        !!job.compact_only &&
+        job.state === "succeeded" &&
+        job.vacuum_skipped === "insufficient_disk"
+    )
+}
 
 export function isJobRunning(state: DatabaseJobState | undefined): boolean {
     return state === "deleting" || state === "vacuuming" || state === "restarting"

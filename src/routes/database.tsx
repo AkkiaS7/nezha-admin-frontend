@@ -12,6 +12,8 @@ import {
     RETENTION_PRESETS,
     RETENTION_WEEK_CHART_DAYS,
     VacuumMode,
+    canCompact,
+    compactionSkippedForDisk,
     databaseErrorKind,
     defaultVacuumMode,
     getDatabaseUsage,
@@ -181,6 +183,11 @@ export default function DatabasePage() {
             const id = `${j.started_at}/${j.state}`
             if (announced.current === id) return
             announced.current = id
+            // "succeeded" without compacting: say so, not that it worked.
+            if (compactionSkippedForDisk(j)) {
+                toast.error(t("Database.Compact.SkippedNoSpace"))
+                return
+            }
             const ns = j.compact_only ? "Database.Compact" : "Database.Cleanup"
             if (j.state === "succeeded") toast.success(t(`${ns}.Finished`))
             else toast.error(t(`${ns}.Failed`), { description: j.error })
@@ -488,22 +495,35 @@ export default function DatabasePage() {
                                             size: formatBytes(data.free_pages_size),
                                         })}
                                     </p>
-                                    <p>
-                                        {data.restart_available
-                                            ? t("Database.VacuumRecommended.Restart")
-                                            : t("Database.VacuumRecommended.Online")}
-                                    </p>
-                                    {data.history_available && (
-                                        <p>{t("Database.VacuumRecommended.AlsoCleanup")}</p>
+                                    {canCompact(data) ? (
+                                        <>
+                                            <p>
+                                                {data.restart_available
+                                                    ? t("Database.VacuumRecommended.CompactRestart")
+                                                    : t("Database.VacuumRecommended.CompactOnline")}
+                                            </p>
+                                            {data.history_available && (
+                                                <p>{t("Database.VacuumRecommended.AlsoCleanup")}</p>
+                                            )}
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                disabled={submitting}
+                                                onClick={openCompact}
+                                            >
+                                                {t("Database.VacuumRecommended.Compact")}
+                                            </Button>
+                                        </>
+                                    ) : (
+                                        // No compaction route: compact through a cleanup.
+                                        <p>
+                                            {!data.history_available
+                                                ? t("Database.VacuumRecommended.NoCleanup")
+                                                : data.restart_available
+                                                  ? t("Database.VacuumRecommended.Restart")
+                                                  : t("Database.VacuumRecommended.Online")}
+                                        </p>
                                     )}
-                                    <Button
-                                        size="sm"
-                                        variant="outline"
-                                        disabled={submitting}
-                                        onClick={openCompact}
-                                    >
-                                        {t("Database.VacuumRecommended.Compact")}
-                                    </Button>
                                 </div>
                             )}
                             {job?.compact_only && running && (
@@ -919,33 +939,40 @@ export default function DatabasePage() {
 function JobResult({ job }: { job: DatabaseCleanupJob }) {
     const { t } = useTranslation()
     const ok = job.state === "succeeded"
+    const skipped = compactionSkippedForDisk(job)
     return (
         <div
             role="status"
             data-testid="database-job-result"
             className={cn(
                 "rounded border p-3 text-sm",
-                ok ? "border-green-600/40" : "border-destructive bg-destructive/10",
+                skipped
+                    ? "border-amber-500/50 bg-amber-500/10"
+                    : ok
+                      ? "border-green-600/40"
+                      : "border-destructive bg-destructive/10",
             )}
         >
             <p className="font-medium">
-                {job.compact_only
-                    ? ok
-                        ? t("Database.Result.CompactSucceeded", {
+                {skipped
+                    ? t("Database.Result.CompactSkippedNoSpace")
+                    : job.compact_only
+                      ? ok
+                          ? t("Database.Result.CompactSucceeded", {
+                                size: formatBytes(job.freed_size),
+                            })
+                          : t("Database.Result.CompactFailed")
+                      : ok
+                        ? t("Database.Result.Succeeded", {
+                              rows: job.deleted_rows.toLocaleString(),
                               size: formatBytes(job.freed_size),
                           })
-                        : t("Database.Result.CompactFailed")
-                    : ok
-                      ? t("Database.Result.Succeeded", {
-                            rows: job.deleted_rows.toLocaleString(),
-                            size: formatBytes(job.freed_size),
-                        })
-                      : t("Database.Result.Failed", { rows: job.deleted_rows.toLocaleString() })}
+                        : t("Database.Result.Failed", { rows: job.deleted_rows.toLocaleString() })}
             </p>
             {ok && job.vacuum_mode === "restart" && job.vacuum_skipped === "" && (
                 <p className="text-muted-foreground mt-1">{t("Database.Result.RestartDone")}</p>
             )}
-            {ok && job.vacuum_skipped === "insufficient_disk" && (
+            {ok && !skipped && job.vacuum_skipped === "insufficient_disk" && (
                 <p className="text-destructive mt-1">{t("Database.Result.VacuumNoSpace")}</p>
             )}
             {ok && job.vacuum_skipped === "not_requested" && (
