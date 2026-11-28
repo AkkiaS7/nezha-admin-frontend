@@ -492,9 +492,10 @@ export default function DatabasePage() {
                                         {data.restart_available
                                             ? t("Database.VacuumRecommended.Restart")
                                             : t("Database.VacuumRecommended.Online")}
-                                        {data.history_available &&
-                                            " " + t("Database.VacuumRecommended.AlsoCleanup")}
                                     </p>
+                                    {data.history_available && (
+                                        <p>{t("Database.VacuumRecommended.AlsoCleanup")}</p>
+                                    )}
                                     <Button
                                         size="sm"
                                         variant="outline"
