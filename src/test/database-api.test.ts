@@ -10,6 +10,7 @@ import {
     isUnsupportedError,
     jobVacuumMode,
     parseRetentionDays,
+    startCompaction,
     startHistoryCleanup,
     vacuumBlockedByDisk,
 } from "../api/database"
@@ -190,4 +191,21 @@ test("raw auth codes and gateway failures map to friendly error kinds", () => {
     // the server's own (localized) messages are shown as they are
     expect(databaseErrorKind(new Error("another database cleanup is in progress"))).toBeNull()
     expect(databaseErrorKind(new FetcherError("boom", 500))).toBeNull()
+})
+
+test("a compaction posts only the mode to its own endpoint, never a retention", async () => {
+    const fn = respondWith(
+        JSON.stringify({
+            success: true,
+            data: { ...job, state: "vacuuming", vacuum: true, compact_only: true },
+        }),
+        { status: 200 },
+    )
+    const started = await startCompaction("online")
+    expect(started.compact_only).toBe(true)
+    const [path, init] = fn.mock.calls[0] as unknown as [string, RequestInit]
+    expect(path).toBe("/api/v1/database/compact")
+    expect(init.method).toBe("POST")
+    expect(JSON.parse(String(init.body))).toEqual({ vacuum_mode: "online" })
+    expect((init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("example-token")
 })

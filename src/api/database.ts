@@ -29,6 +29,8 @@ export interface DatabaseCleanupJob {
     deleted_rows: number
     freed_size: number
     vacuum_skipped: VacuumSkipped
+    /** A compaction without a cleanup (POST /database/compact): nothing is deleted. */
+    compact_only?: boolean
     /** RFC3339, "" before the first job. */
     started_at: string
     finished_at: string
@@ -86,6 +88,14 @@ export interface HistoryCleanupRequest {
 
 export const DATABASE_USAGE_KEY = "/api/v1/database/usage"
 export const HISTORY_CLEANUP_PATH = "/api/v1/database/history-cleanup"
+export const DATABASE_COMPACT_PATH = "/api/v1/database/compact"
+
+/** The modes of a compaction alone: it always compacts. */
+export type CompactMode = Exclude<VacuumMode, "none">
+
+export interface DatabaseCompactRequest {
+    vacuum_mode: CompactMode
+}
 
 export const RETENTION_MIN_DAYS = 1
 export const RETENTION_MAX_DAYS = 3650
@@ -113,6 +123,15 @@ export const startHistoryCleanup = (retentionDays: number, mode: VacuumMode) =>
         // An older dashboard ignores vacuum_mode; it never offers "restart".
         vacuum: mode !== "none",
     } satisfies HistoryCleanupRequest)
+
+/**
+ * Compacts the database without deleting anything. Only dashboards that set
+ * vacuum_recommended have the endpoint; older ones answer 404.
+ */
+export const startCompaction = (mode: CompactMode) =>
+    fetcher<DatabaseCleanupJob>(FetcherMethod.POST, DATABASE_COMPACT_PATH, {
+        vacuum_mode: mode,
+    } satisfies DatabaseCompactRequest)
 
 export function isJobRunning(state: DatabaseJobState | undefined): boolean {
     return state === "deleting" || state === "vacuuming" || state === "restarting"
