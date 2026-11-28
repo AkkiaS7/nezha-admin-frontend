@@ -600,6 +600,7 @@ test("the compaction notice suggests a restart, or an online compaction without 
     usage = {
         data: makeUsage({
             vacuum_recommended: true,
+            compact_available: true,
             restart_available: true,
             free_pages_size: 800 * 1024 * 1024,
         }),
@@ -607,19 +608,31 @@ test("the compaction notice suggests a restart, or an online compaction without 
     renderPage()
     const notice = screen.getByTestId("database-vacuum-recommended")
     expect(notice.textContent).toContain('Database.VacuumRecommended.Description {"size":"800')
-    expect(notice.textContent).toContain("Database.VacuumRecommended.Restart")
+    expect(notice.textContent).toContain("Database.VacuumRecommended.CompactRestart")
     expect(notice.textContent).toContain("Database.VacuumRecommended.AlsoCleanup")
     cleanup()
 
-    usage = { data: makeUsage({ vacuum_recommended: true, restart_available: false }) }
+    usage = {
+        data: makeUsage({
+            vacuum_recommended: true,
+            compact_available: true,
+            restart_available: false,
+        }),
+    }
     renderPage()
     expect(screen.getByTestId("database-vacuum-recommended").textContent).toContain(
-        "Database.VacuumRecommended.Online",
+        "Database.VacuumRecommended.CompactOnline",
     )
     cleanup()
 
     // without SQLite history the compaction is still offered, without the cleanup hint
-    usage = { data: makeUsage({ vacuum_recommended: true, history_available: false }) }
+    usage = {
+        data: makeUsage({
+            vacuum_recommended: true,
+            compact_available: true,
+            history_available: false,
+        }),
+    }
     renderPage()
     const noCleanup = screen.getByTestId("database-vacuum-recommended")
     expect(noCleanup.textContent).not.toContain("Database.VacuumRecommended.AlsoCleanup")
@@ -630,6 +643,7 @@ test("the compaction notice is hidden while a cleanup runs", () => {
     usage = {
         data: makeUsage({
             vacuum_recommended: true,
+            compact_available: true,
             job: makeJob({ state: "deleting", vacuum: true, vacuum_mode: "restart" }),
         }),
     }
@@ -638,7 +652,13 @@ test("the compaction notice is hidden while a cleanup runs", () => {
 })
 
 test("the notice never enables a cleanup that deletes nothing", async () => {
-    usage = { data: makeUsage({ vacuum_recommended: true, restart_available: true }) }
+    usage = {
+        data: makeUsage({
+            vacuum_recommended: true,
+            compact_available: true,
+            restart_available: true,
+        }),
+    }
     vacuumRecommended = true
     restartAvailable = true
     renderPage()
@@ -652,7 +672,13 @@ test("the notice never enables a cleanup that deletes nothing", async () => {
 })
 
 test("compacting uses the compaction endpoint, never the cleanup", async () => {
-    usage = { data: makeUsage({ vacuum_recommended: true, restart_available: true }) }
+    usage = {
+        data: makeUsage({
+            vacuum_recommended: true,
+            compact_available: true,
+            restart_available: true,
+        }),
+    }
     mocks.compact.mockResolvedValue(
         makeJob({ state: "restarting", vacuum: true, vacuum_mode: "restart", compact_only: true }),
     )
@@ -670,7 +696,13 @@ test("compacting uses the compaction endpoint, never the cleanup", async () => {
 })
 
 test("without a restart the compaction runs online", async () => {
-    usage = { data: makeUsage({ vacuum_recommended: true, restart_available: false }) }
+    usage = {
+        data: makeUsage({
+            vacuum_recommended: true,
+            compact_available: true,
+            restart_available: false,
+        }),
+    }
     mocks.compact.mockResolvedValue(
         makeJob({ state: "vacuuming", vacuum: true, vacuum_mode: "online", compact_only: true }),
     )
@@ -687,7 +719,13 @@ test("without a restart the compaction runs online", async () => {
 })
 
 test("a rejected compaction is reported", async () => {
-    usage = { data: makeUsage({ vacuum_recommended: true, restart_available: true }) }
+    usage = {
+        data: makeUsage({
+            vacuum_recommended: true,
+            compact_available: true,
+            restart_available: true,
+        }),
+    }
     mocks.compact.mockRejectedValue(new Error("a maintenance task is running"))
     renderPage()
     fireEvent.click(screen.getByText("Database.VacuumRecommended.Compact"))
@@ -705,6 +743,7 @@ test("a running compaction is shown in the usage card, also without SQLite histo
         data: makeUsage({
             history_available: false,
             vacuum_recommended: true,
+            compact_available: true,
             job: makeJob({
                 state: "vacuuming",
                 vacuum: true,
@@ -748,4 +787,87 @@ test("a finished compaction is announced as a compaction and its result shown on
     expect(results).toHaveLength(1)
     expect(results[0].textContent).toContain("Database.Result.CompactSucceeded")
     expect(results[0].textContent).not.toContain("Database.Result.Succeeded")
+})
+
+test("a dashboard without the compaction route keeps the cleanup advice and no button", () => {
+    // vacuum_recommended alone: the dashboard predates POST /database/compact
+    usage = { data: makeUsage({ vacuum_recommended: true, restart_available: true }) }
+    renderPage()
+    const notice = screen.getByTestId("database-vacuum-recommended")
+    expect(notice.textContent).toContain("Database.VacuumRecommended.Restart")
+    expect(notice.textContent).not.toContain("Database.VacuumRecommended.CompactRestart")
+    expect(notice.querySelector("button")).toBeNull()
+    cleanup()
+
+    usage = {
+        data: makeUsage({
+            vacuum_recommended: true,
+            compact_available: false,
+            restart_available: false,
+        }),
+    }
+    renderPage()
+    expect(screen.getByTestId("database-vacuum-recommended").textContent).toContain(
+        "Database.VacuumRecommended.Online",
+    )
+    expect(screen.queryByText("Database.VacuumRecommended.Compact")).toBeNull()
+    cleanup()
+
+    usage = { data: makeUsage({ vacuum_recommended: true, history_available: false }) }
+    renderPage()
+    expect(screen.getByTestId("database-vacuum-recommended").textContent).toContain(
+        "Database.VacuumRecommended.NoCleanup",
+    )
+    expect(screen.queryByText("Database.VacuumRecommended.Compact")).toBeNull()
+})
+
+test("a compaction skipped for lack of disk space is not reported as a success", () => {
+    const running = makeJob({
+        state: "vacuuming",
+        vacuum: true,
+        vacuum_mode: "online",
+        compact_only: true,
+        started_at: "2026-11-28T03:00:00Z",
+    })
+    usage = { data: makeUsage({ job: running }) }
+    const { rerender } = renderPage()
+    usage = {
+        data: makeUsage({
+            job: {
+                ...running,
+                state: "succeeded",
+                vacuum_skipped: "insufficient_disk",
+                finished_at: "2026-11-28T03:00:01Z",
+            },
+        }),
+    }
+    rerender(
+        <MemoryRouter>
+            <DatabasePage />
+        </MemoryRouter>,
+    )
+    expect(mocks.success).not.toHaveBeenCalled()
+    expect(mocks.error).toHaveBeenCalledWith("Database.Compact.SkippedNoSpace")
+    const result = screen.getByTestId("database-job-result")
+    expect(result.textContent).toContain("Database.Result.CompactSkippedNoSpace")
+    expect(result.textContent).not.toContain("Database.Result.CompactSucceeded")
+    expect(result.textContent).not.toContain("Database.Result.VacuumNoSpace")
+})
+
+test("a cleanup that skipped its compaction still reports the deletion", () => {
+    usage = {
+        data: makeUsage({
+            job: makeJob({
+                state: "succeeded",
+                deleted_rows: 10,
+                vacuum: true,
+                vacuum_skipped: "insufficient_disk",
+                finished_at: "2026-11-28T03:00:00Z",
+            }),
+        }),
+    }
+    renderPage()
+    const result = screen.getByTestId("database-job-result")
+    expect(result.textContent).toContain("Database.Result.Succeeded")
+    expect(result.textContent).toContain("Database.Result.VacuumNoSpace")
 })
