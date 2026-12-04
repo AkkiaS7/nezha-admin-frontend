@@ -659,8 +659,7 @@
             "PollFailed": "暂时无法获取清理状态：{{error}}。仍在重试，清理会在面板上继续进行。",
             "PollFailedOnline": "正在压缩数据库，面板可能暂时无响应或需要重新登录，完成后会自动恢复。",
             "PollFailedMaybeVacuuming": "清理可能已进入压缩阶段，面板可能暂时无响应或需要重新登录，完成后会自动恢复。",
-            "VacuumHintIncremental": "现场压缩原地回收空闲页，不需要额外的临时磁盘空间。",
-            "VacuumHintIncrementalRestart": "重启时压缩会重写整个数据库文件，需要与数据库大小相当的临时磁盘空间；现场压缩原地回收空闲页，不需要。"
+            "VacuumHintIncremental": "现场压缩原地回收空闲页，不需要额外的临时磁盘空间。"
         },
         "AutoCleanup": {
             "Title": "自动清理",
@@ -700,7 +699,8 @@
             "ReasonLong": "现场压缩预计会让后台卡顿{{online}}，还可能需要重新登录，建议重启面板时压缩（预计{{restart}}不可用）。",
             "ReasonRestartUnavailable": "现场压缩预计会让后台卡顿{{online}}，还可能需要重新登录，但当前环境无法自动重启面板。建议在空闲时段现场压缩，或者不压缩。",
             "OnlineDetailIncremental": "清理后分批增量回收空闲页，不锁库、无需重启，也不需要额外的临时磁盘空间。",
-            "ReasonIncremental": "数据库已启用增量回收，现场压缩会分批释放空间，不影响面板使用，建议现场压缩。"
+            "ReasonIncremental": "数据库已启用增量回收，现场压缩会分批释放空间，不影响面板使用，建议现场压缩。",
+            "RestartNoSpace": "不可用：磁盘空间不足，重启时整库压缩需要约 {{required}}，当前剩余 {{free}}。"
         },
         "Confirm": {
             "Title": "确定清理服务监控历史？",

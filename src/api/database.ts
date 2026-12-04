@@ -231,10 +231,14 @@ export function jobVacuumMode(job: DatabaseCleanupJob): VacuumMode {
  * dashboard can restart itself, nothing when the disk is too small to compact.
  */
 export function defaultVacuumMode(usage: DatabaseUsage | undefined): VacuumMode {
-    if (vacuumBlockedByDisk(usage)) return "none"
-    if (usage?.estimate?.recommended_vacuum_mode === "restart" && usage.restart_available)
+    if (
+        usage?.estimate?.recommended_vacuum_mode === "restart" &&
+        usage.restart_available &&
+        !vacuumBlockedByDisk(usage, "restart")
+    )
         return "restart"
-    return "online"
+    if (!vacuumBlockedByDisk(usage, "online")) return "online"
+    return "none"
 }
 
 /** Dashboards older than this feature answer the usage request with 404. */
@@ -251,10 +255,29 @@ export function parseRetentionDays(input: string): number | null {
     return n
 }
 
+/**
+ * Temporary disk space a compaction in this mode needs after the cleanup.
+ * On an incremental database the server reports 0, which is the online
+ * reclaim; compacting while restarting still runs a full VACUUM, which writes
+ * a compacted copy and journals the overwritten pages, so it needs about the
+ * database plus its size after the cleanup (the server's formula elsewhere).
+ */
+export function vacuumRequiredSize(usage: DatabaseUsage | undefined, mode: CompactMode): number {
+    const e = usage?.estimate
+    if (!e) return 0
+    if (!isIncrementalVacuum(usage)) return e.vacuum_required_size
+    if (mode === "online") return 0
+    if (e.vacuum_required_size > 0) return e.vacuum_required_size
+    return usage!.db_size + (e.size_after ?? usage!.db_size)
+}
+
 /** VACUUM needs a temporary copy; block it only when the free space is known to be short. */
-export function vacuumBlockedByDisk(usage: DatabaseUsage | undefined): boolean {
+export function vacuumBlockedByDisk(
+    usage: DatabaseUsage | undefined,
+    mode: CompactMode = "online",
+): boolean {
     if (!usage?.estimate || usage.disk_free <= 0) return false
-    return usage.estimate.vacuum_required_size > usage.disk_free
+    return vacuumRequiredSize(usage, mode) > usage.disk_free
 }
 
 /** Which friendly text replaces a raw error, or null to show the server's message. */

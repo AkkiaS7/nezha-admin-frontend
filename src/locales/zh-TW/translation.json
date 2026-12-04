@@ -635,8 +635,7 @@
             "PollFailed": "暫時無法取得清理狀態：{{error}}。仍在重試，清理會在面板上繼續進行。",
             "PollFailedOnline": "正在壓縮資料庫，面板可能暫時沒有回應或需要重新登入，完成後會自動恢復。",
             "PollFailedMaybeVacuuming": "清理可能已進入壓縮階段，面板可能暫時沒有回應或需要重新登入，完成後會自動恢復。",
-            "VacuumHintIncremental": "現場壓縮原地回收空閒頁，不需要額外的暫存磁碟空間。",
-            "VacuumHintIncrementalRestart": "重新啟動時壓縮會重寫整個資料庫檔案，需要與資料庫大小相當的暫存磁碟空間；現場壓縮原地回收空閒頁，不需要。"
+            "VacuumHintIncremental": "現場壓縮原地回收空閒頁，不需要額外的暫存磁碟空間。"
         },
         "AutoCleanup": {
             "Title": "自動清理",
@@ -676,7 +675,8 @@
             "ReasonLong": "現場壓縮預計會讓後台卡頓{{online}}，還可能需要重新登入，建議重新啟動面板時壓縮（預計{{restart}}無法使用）。",
             "ReasonRestartUnavailable": "現場壓縮預計會讓後台卡頓{{online}}，還可能需要重新登入，但目前環境無法自動重新啟動面板。建議在空閒時段現場壓縮，或者不壓縮。",
             "OnlineDetailIncremental": "清理後分批增量回收空閒頁，不鎖定資料庫、無需重新啟動，也不需要額外的暫存磁碟空間。",
-            "ReasonIncremental": "資料庫已啟用增量回收，現場壓縮會分批釋放空間，不影響面板使用，建議現場壓縮。"
+            "ReasonIncremental": "資料庫已啟用增量回收，現場壓縮會分批釋放空間，不影響面板使用，建議現場壓縮。",
+            "RestartNoSpace": "不可用：磁碟空間不足，重新啟動時整庫壓縮需要約 {{required}}，目前剩餘 {{free}}。"
         },
         "Confirm": {
             "Title": "確定清理服務監控歷史？",
