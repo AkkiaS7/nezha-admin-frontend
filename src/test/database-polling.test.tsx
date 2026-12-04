@@ -500,3 +500,65 @@ test("an automatic cleanup watched to its end is announced as automatic", async 
     expect(toasts.success).toHaveBeenCalledWith("Database.AutoCleanup.Finished")
     expect(screen.queryByTestId("database-auto-running")).toBeNull()
 })
+
+const autoUsage = (
+    state: DatabaseCleanupJob["state"],
+    over: Partial<DatabaseCleanupJob> = {},
+    retention = 30,
+) => ({
+    ...usage(state),
+    auto_retention_days: retention,
+    job: { ...job(state), ...over },
+})
+
+test("with the automatic cleanup on, an idle page notices a run that starts later", async () => {
+    mocks.get.mockResolvedValue(autoUsage("idle"))
+    renderPage()
+    await tick(0)
+    const idle = pollCalls()
+    expect(screen.queryByTestId("database-auto-running")).toBeNull()
+    expect(screen.queryByTestId("database-auto-blocking")).toBeNull()
+    // not at the fast job rhythm
+    await tick(2000)
+    expect(pollCalls()).toBe(idle)
+
+    const running = {
+        trigger: "auto" as const,
+        vacuum_mode: "none" as const,
+        started_at: THIS_JOB,
+        deleted_rows: 5000,
+    }
+    mocks.get.mockResolvedValue(autoUsage("deleting", running))
+    await tick(26000)
+    expect(pollCalls()).toBe(idle)
+    expect(screen.queryByTestId("database-auto-running")).toBeNull()
+    // the slow idle poll (30 s) picks up the run
+    await tick(4000)
+    expect(pollCalls()).toBeGreaterThan(idle)
+    expect(screen.getByTestId("database-auto-running")).toBeTruthy()
+    expect(screen.getByTestId("database-auto-blocking")).toBeTruthy()
+    expect((screen.getByText("Database.Cleanup.Deleting") as HTMLButtonElement).disabled).toBe(true)
+
+    // while it runs, the page polls at the job rhythm and sees it finish
+    mocks.get.mockResolvedValue(
+        autoUsage("succeeded", {
+            ...running,
+            vacuum_skipped: "not_requested",
+            finished_at: "2000-01-02T00:05:00Z",
+        }),
+    )
+    await tick(2000)
+    expect(toasts.success).toHaveBeenCalledWith("Database.AutoCleanup.Finished")
+    expect(screen.queryByTestId("database-auto-running")).toBeNull()
+    expect(screen.queryByTestId("database-auto-blocking")).toBeNull()
+    expect(screen.getByText("Database.Cleanup.Run")).toBeTruthy()
+})
+
+test("with the automatic cleanup off, an idle page does not poll", async () => {
+    mocks.get.mockResolvedValue(autoUsage("idle", {}, 0))
+    renderPage()
+    await tick(0)
+    const idle = pollCalls()
+    await tick(60000)
+    expect(pollCalls()).toBe(idle)
+})
