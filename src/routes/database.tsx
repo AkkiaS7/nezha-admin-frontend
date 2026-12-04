@@ -27,6 +27,7 @@ import {
     startHistoryCleanup,
     supportsAutoCleanup,
     vacuumBlockedByDisk,
+    vacuumRequiredSize,
 } from "@/api/database"
 import { RestartOverlay } from "@/components/backup/restart-overlay"
 import { AutoCleanupCard } from "@/components/database/auto-cleanup-card"
@@ -61,6 +62,11 @@ const RESTART_TIMEOUT_MS = 5 * 60 * 1000
  */
 const RESTART_IDLE_POLLS = 10
 const ESTIMATE_DEBOUNCE_MS = 300
+/**
+ * With the automatic cleanup on, a run may start while the page is open:
+ * check now and then so it shows up and the manual cleanup is disabled.
+ */
+const AUTO_IDLE_POLL_MS = 30 * 1000
 
 type RetentionChoice = (typeof RETENTION_PRESETS)[number] | "custom"
 
@@ -133,9 +139,14 @@ export default function DatabasePage() {
             }
         },
         {
-            // Poll only while a cleanup is in flight or its restart is awaited.
+            // Poll quickly while a cleanup is in flight or its restart is
+            // awaited, slowly while an automatic cleanup may start.
             refreshInterval: (data) =>
-                isJobRunning(data?.job.state) || awaitingRestart.current !== null ? JOB_POLL_MS : 0,
+                isJobRunning(data?.job.state) || awaitingRestart.current !== null
+                    ? JOB_POLL_MS
+                    : data?.history_available && (data.auto_retention_days ?? 0) > 0
+                      ? AUTO_IDLE_POLL_MS
+                      : 0,
             shouldRetryOnError: (e) => !isUnsupportedError(e),
         },
     )
@@ -163,12 +174,14 @@ export default function DatabasePage() {
 
     // null follows the server's recommendation until the user picks a mode.
     const [modeChoice, setModeChoice] = useState<VacuumMode | null>(null)
-    const vacuumBlocked = vacuumBlockedByDisk(est)
+    const vacuumBlocked = vacuumBlockedByDisk(est, "online")
+    // Differs from the above only on an incremental database (see vacuumRequiredSize).
+    const restartBlocked = vacuumBlockedByDisk(est, "restart")
     const restartAvailable = !!est?.restart_available
     const incremental = isIncrementalVacuum(est) || usage.data?.incremental_vacuum === true
     const recommended = defaultVacuumMode(est)
     const modeAllowed = (m: VacuumMode) =>
-        m === "none" || (!vacuumBlocked && (m === "online" || restartAvailable))
+        m === "none" || (m === "online" ? !vacuumBlocked : restartAvailable && !restartBlocked)
     const selectedMode: VacuumMode =
         modeChoice && modeAllowed(modeChoice)
             ? modeChoice
@@ -321,6 +334,23 @@ export default function DatabasePage() {
         return t("Database.Mode.ReasonRestartUnavailable", vars)
     }
 
+    function modeDetail(m: VacuumMode): string {
+        if (m === "none") return t("Database.Mode.NoneDetail")
+        if (m === "online")
+            return incremental
+                ? t("Database.Mode.OnlineDetailIncremental")
+                : withDuration("Database.Mode.OnlineDetail", est?.estimate?.online_vacuum_seconds)
+        if (est && !restartAvailable) return t("Database.Mode.RestartUnavailable")
+        // Only an incremental database blocks restarting alone; otherwise the
+        // shared disk notice below explains it.
+        if (est && restartBlocked && !vacuumBlocked)
+            return t("Database.Mode.RestartNoSpace", {
+                required: formatBytes(vacuumRequiredSize(est, "restart")),
+                free: formatBytes(est.disk_free),
+            })
+        return withDuration("Database.Mode.RestartDetail", est?.estimate?.restart_downtime_seconds)
+    }
+
     function pollNotice(): string | null {
         if (!running || !pollError || restartActive) return null
         // An online compaction locks the database: stalls are expected, say so at
@@ -336,12 +366,12 @@ export default function DatabasePage() {
 
     // Never show a placeholder for the temporary space: say why it is missing.
     function vacuumHint(): string {
-        if (est?.estimate && incremental)
-            return mode === "restart"
-                ? t("Database.Cleanup.VacuumHintIncrementalRestart")
-                : t("Database.Cleanup.VacuumHintIncremental")
+        if (est?.estimate && incremental && mode !== "restart")
+            return t("Database.Cleanup.VacuumHintIncremental")
         if (est?.estimate) {
-            const required = formatBytes(est.estimate.vacuum_required_size)
+            const required = formatBytes(
+                vacuumRequiredSize(est, mode === "restart" ? "restart" : "online"),
+            )
             if (vacuumBlocked)
                 return t("Database.Cleanup.VacuumNoSpace", {
                     required,
@@ -697,27 +727,7 @@ export default function DatabasePage() {
                                                             </span>
                                                         )}
                                                     <span className="text-muted-foreground block">
-                                                        {m === "online" && incremental
-                                                            ? t(
-                                                                  "Database.Mode.OnlineDetailIncremental",
-                                                              )
-                                                            : m === "online"
-                                                              ? withDuration(
-                                                                    "Database.Mode.OnlineDetail",
-                                                                    est?.estimate
-                                                                        ?.online_vacuum_seconds,
-                                                                )
-                                                              : m === "restart"
-                                                                ? est && !restartAvailable
-                                                                    ? t(
-                                                                          "Database.Mode.RestartUnavailable",
-                                                                      )
-                                                                    : withDuration(
-                                                                          "Database.Mode.RestartDetail",
-                                                                          est?.estimate
-                                                                              ?.restart_downtime_seconds,
-                                                                      )
-                                                                : t("Database.Mode.NoneDetail")}
+                                                        {modeDetail(m)}
                                                     </span>
                                                 </span>
                                             </label>

@@ -659,8 +659,7 @@
             "PollFailed": "Cannot get the cleanup status: {{error}}. Still retrying; the cleanup continues on the dashboard.",
             "PollFailedOnline": "Compacting the database: the dashboard may not respond or may ask you to sign in again for a while. It recovers by itself when compaction ends.",
             "PollFailedMaybeVacuuming": "The cleanup may have moved on to compaction: the dashboard may not respond or may ask you to sign in again for a while. It recovers by itself when compaction ends.",
-            "VacuumHintIncremental": "Compacting now reclaims free pages in place and needs no extra temporary disk space.",
-            "VacuumHintIncrementalRestart": "Compacting while restarting rewrites the whole database file and needs temporary disk space about the size of the database. Compacting now reclaims free pages in place without it."
+            "VacuumHintIncremental": "Compacting now reclaims free pages in place and needs no extra temporary disk space."
         },
         "AutoCleanup": {
             "Title": "Automatic cleanup",
@@ -700,7 +699,8 @@
             "ReasonLong": "Compacting now would stall the dashboard for {{online}} and may sign users out, so compacting while restarting is recommended (unavailable for {{restart}}).",
             "ReasonRestartUnavailable": "Compacting now would stall the dashboard for {{online}} and may sign users out, but this dashboard cannot restart itself. Compact now at a quiet time, or do not compact.",
             "OnlineDetailIncremental": "After the cleanup, free pages are reclaimed in small batches: the database is not locked, no restart and no extra temporary disk space are needed.",
-            "ReasonIncremental": "The database reclaims space incrementally, so compacting now frees space in small batches without affecting the dashboard. Compacting now is recommended."
+            "ReasonIncremental": "The database reclaims space incrementally, so compacting now frees space in small batches without affecting the dashboard. Compacting now is recommended.",
+            "RestartNoSpace": "Unavailable: not enough disk space for a full compaction while restarting: about {{required}} is needed, {{free}} is free."
         },
         "Confirm": {
             "Title": "Clean up service monitoring history?",

@@ -69,6 +69,8 @@ function makeUsage(over: Partial<DatabaseUsage> = {}): DatabaseUsage {
 let usage: { data?: DatabaseUsage; error?: Error }
 let deletableRows: (days: number) => number
 let diskFree: number
+let requiredSize: number
+let incrementalDb: boolean | undefined
 let restartAvailable: boolean | undefined
 let estimateExtra: Record<string, unknown>
 let vacuumRecommended: boolean | undefined
@@ -80,6 +82,8 @@ beforeEach(() => {
     usage = { data: makeUsage() }
     deletableRows = (days) => (days >= 180 ? 0 : Math.round(900_000 / days) * 30)
     diskFree = 8 * 1024 * 1024 * 1024
+    requiredSize = 400 * 1024 * 1024
+    incrementalDb = undefined
     restartAvailable = undefined
     estimateExtra = {}
     vacuumRecommended = undefined
@@ -94,12 +98,13 @@ beforeEach(() => {
                     disk_free: diskFree,
                     restart_available: restartAvailable,
                     vacuum_recommended: vacuumRecommended,
+                    incremental_vacuum: incrementalDb,
                     estimate: {
                         ...estimateExtra,
                         retention_days: days,
                         deletable_rows: rows,
                         estimated_free_size: rows * 230,
-                        vacuum_required_size: 400 * 1024 * 1024,
+                        vacuum_required_size: requiredSize,
                         approximate: false,
                     },
                 }),
@@ -884,6 +889,8 @@ const incrementalEstimate = {
 test("an incremental database recommends compacting now without a lock or temporary space", async () => {
     restartAvailable = true
     estimateExtra = incrementalEstimate
+    requiredSize = 0
+    incrementalDb = true
     usage = { data: makeUsage({ incremental_vacuum: true, restart_available: true }) }
     mocks.start.mockResolvedValue(makeJob({ state: "deleting", vacuum: true }))
     renderPage()
@@ -904,10 +911,10 @@ test("an incremental database recommends compacting now without a lock or tempor
         "Database.Cleanup.VacuumHintIncremental",
     )
 
-    // restarting still rewrites the whole file
+    // restarting still rewrites the whole file: database (300 MiB) + size after (300 MiB)
     fireEvent.click(screen.getByDisplayValue("restart"))
-    expect(screen.getByTestId("database-vacuum-hint").textContent).toBe(
-        "Database.Cleanup.VacuumHintIncrementalRestart",
+    expect(screen.getByTestId("database-vacuum-hint").textContent).toContain(
+        'Database.Cleanup.VacuumHint {"required":"600',
     )
     fireEvent.click(screen.getByDisplayValue("online"))
 
@@ -1089,4 +1096,67 @@ test("the last automatic cleanup is reported in its own card, not as a manual on
     expect(result.textContent).toContain("Database.Result.AutoNoCompaction")
     expect(result.textContent).not.toContain("Database.Result.VacuumNotRequested")
     expect(screen.queryByTestId("database-auto-running")).toBeNull()
+})
+
+test("low disk space on an incremental database blocks restarting but keeps the online reclaim", async () => {
+    restartAvailable = true
+    estimateExtra = { ...incrementalEstimate, size_after: 200 * 1024 * 1024 }
+    requiredSize = 0
+    incrementalDb = true
+    // enough for nothing but the in-place reclaim: a restart needs 300 + 200 MiB
+    diskFree = 100 * 1024 * 1024
+    usage = { data: makeUsage({ incremental_vacuum: true, restart_available: true }) }
+    mocks.start.mockResolvedValue(makeJob({ state: "deleting", vacuum: true }))
+    renderPage()
+    const online = screen.getByDisplayValue("online") as HTMLInputElement
+    const restart = screen.getByDisplayValue("restart") as HTMLInputElement
+    expect(online.disabled).toBe(false)
+    expect(online.checked).toBe(true)
+    expect(restart.disabled).toBe(true)
+    expect(restart.closest("label")?.textContent).toContain(
+        'Database.Mode.RestartNoSpace {"required":"500',
+    )
+    expect(screen.getByTestId("database-vacuum-hint").textContent).toBe(
+        "Database.Cleanup.VacuumHintIncremental",
+    )
+    // picking the disabled restart has no effect
+    fireEvent.click(restart)
+    expect(online.checked).toBe(true)
+
+    fireEvent.click(screen.getByText("Database.Cleanup.Run"))
+    fireEvent.click(screen.getByText("Database.Confirm.Next"))
+    fireEvent.click(screen.getByText("Database.Confirm.Run"))
+    await waitFor(() => expect(mocks.start).toHaveBeenCalledWith(30, "online"))
+})
+
+test("a restart recommendation falls back to the online reclaim when the disk is too small for it", () => {
+    restartAvailable = true
+    estimateExtra = {
+        ...incrementalEstimate,
+        recommended_vacuum_mode: "restart",
+        recommendation_reason: "long",
+    }
+    requiredSize = 0
+    incrementalDb = true
+    diskFree = 100 * 1024 * 1024
+    renderPage()
+    expect((screen.getByDisplayValue("online") as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByDisplayValue("restart") as HTMLInputElement).disabled).toBe(true)
+})
+
+test("low disk space on a non-incremental database still blocks both compactions", () => {
+    restartAvailable = true
+    estimateExtra = { recommended_vacuum_mode: "restart", recommendation_reason: "long" }
+    diskFree = 100 * 1024 * 1024
+    renderPage()
+    expect((screen.getByDisplayValue("online") as HTMLInputElement).disabled).toBe(true)
+    expect((screen.getByDisplayValue("restart") as HTMLInputElement).disabled).toBe(true)
+    expect((screen.getByDisplayValue("none") as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByTestId("database-vacuum-hint").textContent).toContain(
+        "Database.Cleanup.VacuumNoSpace",
+    )
+    // the shared notice explains it; the restart option keeps its usual text
+    expect(screen.getByTestId("database-vacuum-mode").textContent).not.toContain(
+        "Database.Mode.RestartNoSpace",
+    )
 })
