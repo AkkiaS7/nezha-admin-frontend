@@ -15,7 +15,10 @@ export type DatabaseJobState =
 export type VacuumMode = "none" | "online" | "restart"
 
 /** Why the server recommends a mode (a stable code, translated by the client). */
-export type RecommendationReason = "short" | "long" | "restart_unavailable"
+export type RecommendationReason = "short" | "long" | "restart_unavailable" | "incremental"
+
+/** Who started a job; "" (idle jobs, older dashboards) means manual. */
+export type JobTrigger = "" | "manual" | "auto"
 
 /** Why the VACUUM after a cleanup did not run; "" when it ran. */
 export type VacuumSkipped = "" | "not_requested" | "insufficient_disk"
@@ -31,6 +34,8 @@ export interface DatabaseCleanupJob {
     vacuum_skipped: VacuumSkipped
     /** A compaction without a cleanup (POST /database/compact): nothing is deleted. */
     compact_only?: boolean
+    /** "auto" for the daily automatic cleanup; missing on older dashboards. */
+    trigger?: JobTrigger
     /** RFC3339, "" before the first job. */
     started_at: string
     finished_at: string
@@ -79,6 +84,17 @@ export interface DatabaseUsage {
      * vacuum_recommended lack the route; missing means false.
      */
     compact_available?: boolean
+    /**
+     * The database is in SQLite incremental auto_vacuum mode: an online
+     * compaction reclaims free pages in small batches without locking it.
+     * Missing means false (older databases and dashboards).
+     */
+    incremental_vacuum?: boolean
+    /**
+     * Retention of the daily automatic cleanup, 0 when it is off. Always sent
+     * by dashboards that have the setting; missing on older ones.
+     */
+    auto_retention_days?: number
     /** Present only when retention_days was passed. */
     estimate?: HistoryCleanupEstimate
     job: DatabaseCleanupJob
@@ -94,6 +110,7 @@ export interface HistoryCleanupRequest {
 export const DATABASE_USAGE_KEY = "/api/v1/database/usage"
 export const HISTORY_CLEANUP_PATH = "/api/v1/database/history-cleanup"
 export const DATABASE_COMPACT_PATH = "/api/v1/database/compact"
+export const HISTORY_RETENTION_PATH = "/api/v1/database/history-retention"
 
 /** The modes of a compaction alone: it always compacts. */
 export type CompactMode = Exclude<VacuumMode, "none">
@@ -106,6 +123,11 @@ export const RETENTION_MIN_DAYS = 1
 export const RETENTION_MAX_DAYS = 3650
 export const RETENTION_DEFAULT_DAYS = 30
 export const RETENTION_PRESETS = [30, 90, 180] as const
+/** The automatic cleanup is either off (0) or keeps at least this many days. */
+export const AUTO_RETENTION_MIN_DAYS = 7
+export const AUTO_RETENTION_MAX_DAYS = 3650
+/** Days filled in when the automatic cleanup is switched on. */
+export const AUTO_RETENTION_DEFAULT_DAYS = 30
 /** Below this the 30-day charts lose data; the 30-day status bar does not. */
 export const RETENTION_FULL_CHART_DAYS = 30
 /** Below this the 7-day charts lose data as well. */
@@ -138,6 +160,49 @@ export const startCompaction = (mode: CompactMode) =>
         vacuum_mode: mode,
     } satisfies DatabaseCompactRequest)
 
+export interface HistoryRetentionRequest {
+    /** 0 turns the automatic cleanup off. */
+    retention_days: number
+}
+
+/**
+ * Saves the retention of the daily automatic cleanup (0 turns it off). It takes
+ * effect at the next scheduled run; nothing is deleted right away.
+ */
+export const setHistoryRetention = (retentionDays: number) =>
+    fetcher<HistoryRetentionRequest>(FetcherMethod.PUT, HISTORY_RETENTION_PATH, {
+        retention_days: retentionDays,
+    } satisfies HistoryRetentionRequest)
+
+/** Dashboards with the automatic cleanup always send its retention, 0 included. */
+export function supportsAutoCleanup(usage: DatabaseUsage | undefined): boolean {
+    return typeof usage?.auto_retention_days === "number"
+}
+
+export function isAutoJob(job: DatabaseCleanupJob | undefined): boolean {
+    return job?.trigger === "auto"
+}
+
+/**
+ * The database reclaims space incrementally: compacting now does not lock it
+ * and needs no temporary copy. Decided by fields, never by message text.
+ */
+export function isIncrementalVacuum(usage: DatabaseUsage | undefined): boolean {
+    return (
+        usage?.incremental_vacuum === true ||
+        usage?.estimate?.recommendation_reason === "incremental"
+    )
+}
+
+/** Parses the automatic cleanup's days; null unless an integer in range (0 is "off", not typed). */
+export function parseAutoRetentionDays(input: string): number | null {
+    const v = input.trim()
+    if (!/^\d+$/.test(v)) return null
+    const n = Number(v)
+    if (n < AUTO_RETENTION_MIN_DAYS || n > AUTO_RETENTION_MAX_DAYS) return null
+    return n
+}
+
 /** The compaction alone is offered only where the server recommends it and has the route. */
 export function canCompact(usage: DatabaseUsage | undefined): boolean {
     return usage?.vacuum_recommended === true && usage.compact_available === true
@@ -166,10 +231,14 @@ export function jobVacuumMode(job: DatabaseCleanupJob): VacuumMode {
  * dashboard can restart itself, nothing when the disk is too small to compact.
  */
 export function defaultVacuumMode(usage: DatabaseUsage | undefined): VacuumMode {
-    if (vacuumBlockedByDisk(usage)) return "none"
-    if (usage?.estimate?.recommended_vacuum_mode === "restart" && usage.restart_available)
+    if (
+        usage?.estimate?.recommended_vacuum_mode === "restart" &&
+        usage.restart_available &&
+        !vacuumBlockedByDisk(usage, "restart")
+    )
         return "restart"
-    return "online"
+    if (!vacuumBlockedByDisk(usage, "online")) return "online"
+    return "none"
 }
 
 /** Dashboards older than this feature answer the usage request with 404. */
@@ -186,10 +255,29 @@ export function parseRetentionDays(input: string): number | null {
     return n
 }
 
+/**
+ * Temporary disk space a compaction in this mode needs after the cleanup.
+ * On an incremental database the server reports 0, which is the online
+ * reclaim; compacting while restarting still runs a full VACUUM, which writes
+ * a compacted copy and journals the overwritten pages, so it needs about the
+ * database plus its size after the cleanup (the server's formula elsewhere).
+ */
+export function vacuumRequiredSize(usage: DatabaseUsage | undefined, mode: CompactMode): number {
+    const e = usage?.estimate
+    if (!e) return 0
+    if (!isIncrementalVacuum(usage)) return e.vacuum_required_size
+    if (mode === "online") return 0
+    if (e.vacuum_required_size > 0) return e.vacuum_required_size
+    return usage!.db_size + (e.size_after ?? usage!.db_size)
+}
+
 /** VACUUM needs a temporary copy; block it only when the free space is known to be short. */
-export function vacuumBlockedByDisk(usage: DatabaseUsage | undefined): boolean {
+export function vacuumBlockedByDisk(
+    usage: DatabaseUsage | undefined,
+    mode: CompactMode = "online",
+): boolean {
     if (!usage?.estimate || usage.disk_free <= 0) return false
-    return usage.estimate.vacuum_required_size > usage.disk_free
+    return vacuumRequiredSize(usage, mode) > usage.disk_free
 }
 
 /** Which friendly text replaces a raw error, or null to show the server's message. */
