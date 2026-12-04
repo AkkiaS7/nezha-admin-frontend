@@ -205,6 +205,25 @@ test("a failed poll during an online compaction explains the stall at once", asy
     expect(screen.getByTestId("database-job-result")).toBeTruthy()
 })
 
+test("a failed poll during an incremental compaction is not explained as a lock", async () => {
+    mocks.get.mockResolvedValueOnce({
+        ...usage("vacuuming"),
+        incremental_vacuum: true,
+        job: { ...job("vacuuming"), vacuum: true, vacuum_mode: "online" },
+    })
+    renderPage()
+    await tick(0)
+    mocks.get.mockImplementation(locked)
+    await tick(2000)
+    // the incremental reclaim does not lock the database: no stall notice
+    expect(screen.queryByText("Database.Cleanup.PollFailedOnline")).toBeNull()
+    expect(screen.queryByText("Database.Cleanup.PollFailedMaybeVacuuming")).toBeNull()
+    await tick(2000)
+    await tick(2000)
+    // only repeated failures are reported, like for any other job
+    expect(screen.getByText("Database.Cleanup.PollFailed")).toBeTruthy()
+})
+
 const restartJob = (
     state: DatabaseCleanupJob["state"],
     over: Partial<DatabaseCleanupJob> = {},
@@ -456,4 +475,28 @@ test("an online cleanup followed by another job's result is not announced", asyn
     })
     await tick(2000)
     expect(toasts.success).not.toHaveBeenCalled()
+})
+
+test("an automatic cleanup watched to its end is announced as automatic", async () => {
+    const auto = (state: DatabaseCleanupJob["state"]) => ({
+        ...usage(state),
+        auto_retention_days: 30,
+        job: {
+            ...job(state),
+            trigger: "auto" as const,
+            vacuum_mode: "none" as const,
+            started_at: THIS_JOB,
+            ...(state === "succeeded"
+                ? { vacuum_skipped: "not_requested" as const, finished_at: "2000-01-02T00:05:00Z" }
+                : {}),
+        },
+    })
+    mocks.get.mockResolvedValueOnce(auto("deleting"))
+    renderPage()
+    await tick(0)
+    expect(screen.getByTestId("database-auto-running")).toBeTruthy()
+    mocks.get.mockResolvedValue(auto("succeeded"))
+    await tick(2000)
+    expect(toasts.success).toHaveBeenCalledWith("Database.AutoCleanup.Finished")
+    expect(screen.queryByTestId("database-auto-running")).toBeNull()
 })

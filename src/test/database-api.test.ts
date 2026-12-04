@@ -8,12 +8,17 @@ import {
     databaseErrorKind,
     defaultVacuumMode,
     getDatabaseUsage,
+    isAutoJob,
+    isIncrementalVacuum,
     isJobRunning,
     isUnsupportedError,
     jobVacuumMode,
+    parseAutoRetentionDays,
     parseRetentionDays,
+    setHistoryRetention,
     startCompaction,
     startHistoryCleanup,
+    supportsAutoCleanup,
     vacuumBlockedByDisk,
 } from "../api/database"
 
@@ -233,4 +238,97 @@ test("only a compaction that succeeded without space counts as skipped", () => {
             vacuum_skipped: "insufficient_disk",
         }),
     ).toBe(false)
+})
+
+test("the automatic cleanup's retention is saved with PUT, 0 turning it off", async () => {
+    const fn = respondWith(JSON.stringify({ success: true, data: { retention_days: 30 } }), {
+        status: 200,
+    })
+    expect(await setHistoryRetention(30)).toEqual({ retention_days: 30 })
+    const [path, init] = fn.mock.calls[0] as unknown as [string, RequestInit]
+    expect(path).toBe("/api/v1/database/history-retention")
+    expect(init.method).toBe("PUT")
+    expect(JSON.parse(String(init.body))).toEqual({ retention_days: 30 })
+    expect((init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("example-token")
+
+    await setHistoryRetention(0)
+    const last = fn.mock.calls[fn.mock.calls.length - 1] as unknown as [string, RequestInit]
+    // 0 is sent, not left out: the server requires the field
+    expect(JSON.parse(String(last[1].body))).toEqual({ retention_days: 0 })
+})
+
+test("a failed save rejects with the server's message", async () => {
+    respondWith(
+        JSON.stringify({
+            success: false,
+            error: "auto cleanup retention days must be 0 or between 7 and 3650",
+        }),
+        { status: 200 },
+    )
+    await expect(setHistoryRetention(5)).rejects.toThrow(
+        "auto cleanup retention days must be 0 or between 7 and 3650",
+    )
+})
+
+test("the automatic cleanup is supported only where the server sends its retention", () => {
+    expect(supportsAutoCleanup(undefined)).toBe(false)
+    expect(supportsAutoCleanup(usage())).toBe(false)
+    expect(supportsAutoCleanup(usage({ auto_retention_days: 0 }))).toBe(true)
+    expect(supportsAutoCleanup(usage({ auto_retention_days: 30 }))).toBe(true)
+})
+
+test("automatic days accept whole days from 7 to 3650 only", () => {
+    expect(parseAutoRetentionDays("7")).toBe(7)
+    expect(parseAutoRetentionDays(" 3650 ")).toBe(3650)
+    for (const bad of ["", "0", "6", "3651", "7.5", "-7", "abc"])
+        expect(parseAutoRetentionDays(bad)).toBeNull()
+})
+
+test("only an auto trigger marks an automatic job; a missing one is manual", () => {
+    expect(isAutoJob({ ...job, trigger: "auto" })).toBe(true)
+    expect(isAutoJob({ ...job, trigger: "manual" })).toBe(false)
+    expect(isAutoJob({ ...job, trigger: "" })).toBe(false)
+    expect(isAutoJob(job)).toBe(false)
+    expect(isAutoJob(undefined)).toBe(false)
+})
+
+test("an incremental database is recognised by its fields", () => {
+    const estimate = {
+        retention_days: 30,
+        deletable_rows: 1,
+        estimated_free_size: 1,
+        vacuum_required_size: 0,
+        approximate: false,
+    }
+    expect(isIncrementalVacuum(usage())).toBe(false)
+    expect(isIncrementalVacuum(usage({ incremental_vacuum: true }))).toBe(true)
+    expect(
+        isIncrementalVacuum(
+            usage({ estimate: { ...estimate, recommendation_reason: "incremental" } }),
+        ),
+    ).toBe(true)
+    expect(
+        isIncrementalVacuum(usage({ estimate: { ...estimate, recommendation_reason: "long" } })),
+    ).toBe(false)
+})
+
+test("an incremental estimate preselects compacting now and never blocks it for disk", () => {
+    const u = usage({
+        incremental_vacuum: true,
+        restart_available: true,
+        disk_free: 1,
+        estimate: {
+            retention_days: 30,
+            deletable_rows: 10,
+            estimated_free_size: 10,
+            vacuum_required_size: 0,
+            approximate: false,
+            online_vacuum_seconds: 0,
+            restart_downtime_seconds: 18,
+            recommended_vacuum_mode: "online",
+            recommendation_reason: "incremental",
+        },
+    })
+    expect(vacuumBlockedByDisk(u)).toBe(false)
+    expect(defaultVacuumMode(u)).toBe("online")
 })
