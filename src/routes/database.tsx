@@ -17,15 +17,19 @@ import {
     databaseErrorKind,
     defaultVacuumMode,
     getDatabaseUsage,
+    isAutoJob,
+    isIncrementalVacuum,
     isJobRunning,
     isUnsupportedError,
     jobVacuumMode,
     parseRetentionDays,
     startCompaction,
     startHistoryCleanup,
+    supportsAutoCleanup,
     vacuumBlockedByDisk,
 } from "@/api/database"
 import { RestartOverlay } from "@/components/backup/restart-overlay"
+import { AutoCleanupCard } from "@/components/database/auto-cleanup-card"
 import { SettingsTab } from "@/components/settings-tab"
 import {
     AlertDialog,
@@ -68,6 +72,8 @@ interface CleanupPlan {
     sizeAfter?: number
     onlineSeconds?: number
     restartSeconds?: number
+    /** Compacting now reclaims space in batches without locking the database. */
+    incremental: boolean
 }
 
 const VACUUM_MODES: VacuumMode[] = ["online", "restart", "none"]
@@ -135,7 +141,8 @@ export default function DatabasePage() {
     )
     const job = usage.data?.job
     const running = isJobRunning(job?.state)
-    const runningMode = job && running ? jobVacuumMode(job) : undefined
+    // The mode of a running manual cleanup; an automatic one is shown in its own card.
+    const runningMode = job && running && !isAutoJob(job) ? jobVacuumMode(job) : undefined
     const historyAvailable = !!usage.data?.history_available
 
     const [choice, setChoice] = useState<RetentionChoice>(RETENTION_DEFAULT_DAYS)
@@ -158,6 +165,7 @@ export default function DatabasePage() {
     const [modeChoice, setModeChoice] = useState<VacuumMode | null>(null)
     const vacuumBlocked = vacuumBlockedByDisk(est)
     const restartAvailable = !!est?.restart_available
+    const incremental = isIncrementalVacuum(est) || usage.data?.incremental_vacuum === true
     const recommended = defaultVacuumMode(est)
     const modeAllowed = (m: VacuumMode) =>
         m === "none" || (!vacuumBlocked && (m === "online" || restartAvailable))
@@ -188,7 +196,11 @@ export default function DatabasePage() {
                 toast.error(t("Database.Compact.SkippedNoSpace"))
                 return
             }
-            const ns = j.compact_only ? "Database.Compact" : "Database.Cleanup"
+            const ns = j.compact_only
+                ? "Database.Compact"
+                : isAutoJob(j)
+                  ? "Database.AutoCleanup"
+                  : "Database.Cleanup"
             if (j.state === "succeeded") toast.success(t(`${ns}.Finished`))
             else toast.error(t(`${ns}.Failed`), { description: j.error })
         },
@@ -303,6 +315,7 @@ export default function DatabasePage() {
             online: duration(e.online_vacuum_seconds),
             restart: duration(e.restart_downtime_seconds),
         }
+        if (e.recommendation_reason === "incremental") return t("Database.Mode.ReasonIncremental")
         if (e.recommendation_reason === "short") return t("Database.Mode.ReasonShort", vars)
         if (e.recommendation_reason === "long") return t("Database.Mode.ReasonLong", vars)
         return t("Database.Mode.ReasonRestartUnavailable", vars)
@@ -312,9 +325,10 @@ export default function DatabasePage() {
         if (!running || !pollError || restartActive) return null
         // An online compaction locks the database: stalls are expected, say so at
         // once. The lock can come before the poll that would report "vacuuming".
-        if (runningMode === "online" && job?.state === "vacuuming")
-            return t("Database.Cleanup.PollFailedOnline")
-        if (runningMode === "online" && job?.state === "deleting")
+        // An incremental one does not lock it: treat failures like any other.
+        const locking = runningMode === "online" && !data?.incremental_vacuum
+        if (locking && job?.state === "vacuuming") return t("Database.Cleanup.PollFailedOnline")
+        if (locking && job?.state === "deleting")
             return t("Database.Cleanup.PollFailedMaybeVacuuming")
         if (pollFailures < POLL_FAILURE_LIMIT) return null
         return t("Database.Cleanup.PollFailed", { error: errorText(pollError) })
@@ -322,6 +336,10 @@ export default function DatabasePage() {
 
     // Never show a placeholder for the temporary space: say why it is missing.
     function vacuumHint(): string {
+        if (est?.estimate && incremental)
+            return mode === "restart"
+                ? t("Database.Cleanup.VacuumHintIncrementalRestart")
+                : t("Database.Cleanup.VacuumHintIncremental")
         if (est?.estimate) {
             const required = formatBytes(est.estimate.vacuum_required_size)
             if (vacuumBlocked)
@@ -348,6 +366,7 @@ export default function DatabasePage() {
             sizeAfter: est.estimate.size_after,
             onlineSeconds: est.estimate.online_vacuum_seconds,
             restartSeconds: est.estimate.restart_downtime_seconds,
+            incremental,
         })
         setStep("confirm")
     }
@@ -678,23 +697,27 @@ export default function DatabasePage() {
                                                             </span>
                                                         )}
                                                     <span className="text-muted-foreground block">
-                                                        {m === "online"
-                                                            ? withDuration(
-                                                                  "Database.Mode.OnlineDetail",
-                                                                  est?.estimate
-                                                                      ?.online_vacuum_seconds,
+                                                        {m === "online" && incremental
+                                                            ? t(
+                                                                  "Database.Mode.OnlineDetailIncremental",
                                                               )
-                                                            : m === "restart"
-                                                              ? est && !restartAvailable
-                                                                  ? t(
-                                                                        "Database.Mode.RestartUnavailable",
-                                                                    )
-                                                                  : withDuration(
-                                                                        "Database.Mode.RestartDetail",
-                                                                        est?.estimate
-                                                                            ?.restart_downtime_seconds,
-                                                                    )
-                                                              : t("Database.Mode.NoneDetail")}
+                                                            : m === "online"
+                                                              ? withDuration(
+                                                                    "Database.Mode.OnlineDetail",
+                                                                    est?.estimate
+                                                                        ?.online_vacuum_seconds,
+                                                                )
+                                                              : m === "restart"
+                                                                ? est && !restartAvailable
+                                                                    ? t(
+                                                                          "Database.Mode.RestartUnavailable",
+                                                                      )
+                                                                    : withDuration(
+                                                                          "Database.Mode.RestartDetail",
+                                                                          est?.estimate
+                                                                              ?.restart_downtime_seconds,
+                                                                      )
+                                                                : t("Database.Mode.NoneDetail")}
                                                     </span>
                                                 </span>
                                             </label>
@@ -721,6 +744,15 @@ export default function DatabasePage() {
                                     </p>
                                 </fieldset>
 
+                                {running && isAutoJob(job) && (
+                                    <p
+                                        className="text-muted-foreground text-sm"
+                                        data-testid="database-auto-blocking"
+                                    >
+                                        {t("Database.AutoCleanup.BlocksManual")}
+                                    </p>
+                                )}
+
                                 <Button
                                     variant="destructive"
                                     disabled={!canClean}
@@ -737,11 +769,35 @@ export default function DatabasePage() {
 
                                 {job &&
                                     !job.compact_only &&
+                                    !isAutoJob(job) &&
                                     (job.state === "succeeded" || job.state === "failed") && (
                                         <JobResult job={job} />
                                     )}
                             </CardContent>
                         </Card>
+                    )}
+
+                    {supportsAutoCleanup(data) && (
+                        <AutoCleanupCard
+                            key={data.auto_retention_days}
+                            savedDays={data.auto_retention_days ?? 0}
+                            historyAvailable={data.history_available}
+                            runningRows={running && isAutoJob(job) ? job?.deleted_rows : undefined}
+                            result={
+                                job &&
+                                isAutoJob(job) &&
+                                (job.state === "succeeded" || job.state === "failed") ? (
+                                    <JobResult job={job} />
+                                ) : undefined
+                            }
+                            onSaved={(days) =>
+                                void usage.mutate(
+                                    (cur) => (cur ? { ...cur, auto_retention_days: days } : cur),
+                                    { revalidate: true },
+                                )
+                            }
+                            errorText={errorText}
+                        />
                     )}
                 </div>
             )}
@@ -778,17 +834,19 @@ export default function DatabasePage() {
                                             )}
                                         </li>
                                         <li data-testid="database-confirm-mode">
-                                            {plan.mode === "online"
-                                                ? withDuration(
-                                                      "Database.Confirm.ModeOnline",
-                                                      plan.onlineSeconds,
-                                                  )
-                                                : plan.mode === "restart"
+                                            {plan.mode === "online" && plan.incremental
+                                                ? t("Database.Confirm.ModeOnlineIncremental")
+                                                : plan.mode === "online"
                                                   ? withDuration(
-                                                        "Database.Confirm.ModeRestart",
-                                                        plan.restartSeconds,
+                                                        "Database.Confirm.ModeOnline",
+                                                        plan.onlineSeconds,
                                                     )
-                                                  : t("Database.Confirm.ModeNone")}
+                                                  : plan.mode === "restart"
+                                                    ? withDuration(
+                                                          "Database.Confirm.ModeRestart",
+                                                          plan.restartSeconds,
+                                                      )
+                                                    : t("Database.Confirm.ModeNone")}
                                         </li>
                                     </ul>
                                 </AlertDialogDescription>
@@ -812,10 +870,12 @@ export default function DatabasePage() {
                                         <p>{t("Database.Confirm.Irreversible")}</p>
                                         {plan.mode === "online" && (
                                             <p data-testid="database-confirm-impact">
-                                                {withDuration(
-                                                    "Database.Confirm.OnlineImpact",
-                                                    plan.onlineSeconds,
-                                                )}
+                                                {plan.incremental
+                                                    ? t("Database.Confirm.OnlineImpactIncremental")
+                                                    : withDuration(
+                                                          "Database.Confirm.OnlineImpact",
+                                                          plan.onlineSeconds,
+                                                      )}
                                             </p>
                                         )}
                                         {plan.mode === "restart" && (
@@ -940,6 +1000,7 @@ function JobResult({ job }: { job: DatabaseCleanupJob }) {
     const { t } = useTranslation()
     const ok = job.state === "succeeded"
     const skipped = compactionSkippedForDisk(job)
+    const auto = isAutoJob(job)
     return (
         <div
             role="status"
@@ -962,12 +1023,22 @@ function JobResult({ job }: { job: DatabaseCleanupJob }) {
                                 size: formatBytes(job.freed_size),
                             })
                           : t("Database.Result.CompactFailed")
-                      : ok
-                        ? t("Database.Result.Succeeded", {
-                              rows: job.deleted_rows.toLocaleString(),
-                              size: formatBytes(job.freed_size),
-                          })
-                        : t("Database.Result.Failed", { rows: job.deleted_rows.toLocaleString() })}
+                      : auto
+                        ? ok
+                            ? t("Database.Result.AutoSucceeded", {
+                                  rows: job.deleted_rows.toLocaleString(),
+                              })
+                            : t("Database.Result.AutoFailed", {
+                                  rows: job.deleted_rows.toLocaleString(),
+                              })
+                        : ok
+                          ? t("Database.Result.Succeeded", {
+                                rows: job.deleted_rows.toLocaleString(),
+                                size: formatBytes(job.freed_size),
+                            })
+                          : t("Database.Result.Failed", {
+                                rows: job.deleted_rows.toLocaleString(),
+                            })}
             </p>
             {ok && job.vacuum_mode === "restart" && job.vacuum_skipped === "" && (
                 <p className="text-muted-foreground mt-1">{t("Database.Result.RestartDone")}</p>
@@ -977,7 +1048,9 @@ function JobResult({ job }: { job: DatabaseCleanupJob }) {
             )}
             {ok && job.vacuum_skipped === "not_requested" && (
                 <p className="text-muted-foreground mt-1">
-                    {t("Database.Result.VacuumNotRequested")}
+                    {auto
+                        ? t("Database.Result.AutoNoCompaction")
+                        : t("Database.Result.VacuumNotRequested")}
                 </p>
             )}
             {!ok && job.error && <p className="text-destructive mt-1">{job.error}</p>}
