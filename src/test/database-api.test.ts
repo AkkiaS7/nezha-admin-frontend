@@ -188,6 +188,10 @@ test("VACUUM is blocked only when the free disk space is known to be short", () 
     expect(vacuumBlockedByDisk(usage({ disk_free: 400, estimate }))).toBe(true)
     expect(vacuumBlockedByDisk(usage({ disk_free: 500, estimate }))).toBe(false)
     expect(vacuumBlockedByDisk(usage({ disk_free: 0, estimate }))).toBe(false)
+    expect(vacuumBlockedByDisk(usage({ disk_free: 0, disk_free_known: true, estimate }))).toBe(true)
+    expect(vacuumBlockedByDisk(usage({ disk_free: 0, disk_free_known: false, estimate }))).toBe(
+        false,
+    )
     expect(vacuumBlockedByDisk(usage({ disk_free: 400 }))).toBe(false)
     expect(vacuumBlockedByDisk(undefined)).toBe(false)
 })
