@@ -294,14 +294,17 @@ export function vacuumBlockedByDisk(
     return vacuumRequiredSize(usage, mode) > free
 }
 
+export function compactionRequiredSize(usage: DatabaseUsage, mode: CompactMode): number {
+    if (mode === "online" && isIncrementalVacuum(usage)) return 0
+    return usage.db_size + Math.max(usage.db_size - usage.free_pages_size, 0)
+}
+
 export function compactionBlockedByDisk(
     usage: DatabaseUsage | undefined,
     mode: CompactMode,
 ): boolean {
     const free = knownDiskFree(usage)
-    if (!usage || free === null) return false
-    if (mode === "online" && isIncrementalVacuum(usage)) return false
-    return usage.db_size + Math.max(usage.db_size - usage.free_pages_size, 0) > free
+    return !!usage && free !== null && compactionRequiredSize(usage, mode) > free
 }
 
 /** Which friendly text replaces a raw error, or null to show the server's message. */

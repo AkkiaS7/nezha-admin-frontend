@@ -14,6 +14,7 @@ import {
     VacuumMode,
     canCompact,
     compactionBlockedByDisk,
+    compactionRequiredSize,
     compactionSkippedForDisk,
     databaseErrorKind,
     defaultVacuumMode,
@@ -418,6 +419,23 @@ export default function DatabasePage() {
             ? canCompactOnRestart
             : compactMode === "online" && canCompactOnline
 
+    function compactSpaceHint(mode: CompactMode) {
+        if (!data) return null
+        return t("Database.Compact.NoSpace", {
+            required: formatBytes(compactionRequiredSize(data, mode)),
+            free: formatBytes(knownDiskFree(data) ?? 0),
+        })
+    }
+
+    function compactModeHint(mode: CompactMode) {
+        if (mode === "restart" && !data?.restart_available)
+            return t("Database.Mode.RestartUnavailable")
+        if (compactionBlockedByDisk(data, mode)) return compactSpaceHint(mode)
+        if (mode === "restart") return t("Database.Confirm.RestartImpactNoTime")
+        if (isIncrementalVacuum(data)) return t("Database.Compact.Incremental")
+        return t("Database.Confirm.OnlineImpactNoTime")
+    }
+
     function openCompact() {
         if (canCompactOnRestart) setCompactMode("restart")
         else if (canCompactOnline) setCompactMode("online")
@@ -564,13 +582,29 @@ export default function DatabasePage() {
                                     </p>
                                     {canCompact(data) ? (
                                         <>
-                                            <p>
-                                                {data.restart_available
-                                                    ? t("Database.VacuumRecommended.CompactRestart")
-                                                    : t("Database.VacuumRecommended.CompactOnline")}
-                                            </p>
-                                            {data.history_available && (
-                                                <p>{t("Database.VacuumRecommended.AlsoCleanup")}</p>
+                                            {!canCompactOnline && !canCompactOnRestart ? (
+                                                <p>{compactSpaceHint("online")}</p>
+                                            ) : (
+                                                <>
+                                                    <p>
+                                                        {canCompactOnRestart
+                                                            ? t(
+                                                                  "Database.VacuumRecommended.CompactRestart",
+                                                              )
+                                                            : isIncrementalVacuum(data)
+                                                              ? t("Database.Compact.Incremental")
+                                                              : t(
+                                                                    "Database.VacuumRecommended.CompactOnline",
+                                                                )}
+                                                    </p>
+                                                    {data.history_available && (
+                                                        <p>
+                                                            {t(
+                                                                "Database.VacuumRecommended.AlsoCleanup",
+                                                            )}
+                                                        </p>
+                                                    )}
+                                                </>
                                             )}
                                             <Button
                                                 size="sm"
@@ -971,7 +1005,7 @@ export default function DatabasePage() {
                                                         ? !canCompactOnRestart
                                                         : !canCompactOnline
                                                 )
-                                                    ? "cursor-not-allowed opacity-60"
+                                                    ? "cursor-not-allowed"
                                                     : "cursor-pointer",
                                             )}
                                         >
@@ -992,17 +1026,7 @@ export default function DatabasePage() {
                                                 <span className="text-foreground">
                                                     {t(`Database.Mode.${m}`)}
                                                 </span>
-                                                <span className="block">
-                                                    {m === "restart" && !data?.restart_available
-                                                        ? t("Database.Mode.RestartUnavailable")
-                                                        : m === "restart"
-                                                          ? t(
-                                                                "Database.Confirm.RestartImpactNoTime",
-                                                            )
-                                                          : t(
-                                                                "Database.Confirm.OnlineImpactNoTime",
-                                                            )}
-                                                </span>
+                                                <span className="block">{compactModeHint(m)}</span>
                                             </span>
                                         </label>
                                     ))}
