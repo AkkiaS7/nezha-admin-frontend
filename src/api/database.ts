@@ -64,8 +64,9 @@ export interface HistoryCleanupEstimate {
 export interface DatabaseUsage {
     db_size: number
     free_pages_size: number
-    /** Free space on the database's file system; 0 when unknown. */
+    /** Free space on the database's file system; read it through knownDiskFree. */
     disk_free: number
+    disk_free_known?: boolean
     /** False with TSDB enabled or without the table: only the size is shown. */
     history_available: boolean
     history_rows: number
@@ -271,13 +272,39 @@ export function vacuumRequiredSize(usage: DatabaseUsage | undefined, mode: Compa
     return usage!.db_size + (e.size_after ?? usage!.db_size)
 }
 
+/**
+ * The free disk space, or null when the dashboard could not read it. A
+ * measured 0 is a full disk: reading every 0 as unknown let the page offer
+ * VACUUM on a full disk. Dashboards without disk_free_known send 0 for
+ * unknown, so there 0 stays unknown.
+ */
+export function knownDiskFree(usage: DatabaseUsage | undefined): number | null {
+    if (!usage) return null
+    if (usage.disk_free_known !== undefined) return usage.disk_free_known ? usage.disk_free : null
+    return usage.disk_free > 0 ? usage.disk_free : null
+}
+
 /** VACUUM needs a temporary copy; block it only when the free space is known to be short. */
 export function vacuumBlockedByDisk(
     usage: DatabaseUsage | undefined,
     mode: CompactMode = "online",
 ): boolean {
-    if (!usage?.estimate || usage.disk_free <= 0) return false
-    return vacuumRequiredSize(usage, mode) > usage.disk_free
+    const free = knownDiskFree(usage)
+    if (!usage?.estimate || free === null) return false
+    return vacuumRequiredSize(usage, mode) > free
+}
+
+export function compactionRequiredSize(usage: DatabaseUsage, mode: CompactMode): number {
+    if (mode === "online" && isIncrementalVacuum(usage)) return 0
+    return usage.db_size + Math.max(usage.db_size - usage.free_pages_size, 0)
+}
+
+export function compactionBlockedByDisk(
+    usage: DatabaseUsage | undefined,
+    mode: CompactMode,
+): boolean {
+    const free = knownDiskFree(usage)
+    return !!usage && free !== null && compactionRequiredSize(usage, mode) > free
 }
 
 /** Which friendly text replaces a raw error, or null to show the server's message. */
