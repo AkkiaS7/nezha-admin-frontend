@@ -1,10 +1,12 @@
+import { createDDNSProfile, updateDDNSProfile } from "@/api/ddns"
 import { DDNSCard, webhookRequestBodyExample, webhookURLExample } from "@/components/ddns"
 import ddnsSource from "@/components/ddns.tsx?raw"
 import en from "@/locales/en/translation.json"
 import zhCN from "@/locales/zh-CN/translation.json"
 import zhTW from "@/locales/zh-TW/translation.json"
+import type { ModelDDNSProfile } from "@/types"
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
-import { afterEach, expect, test, vi } from "vitest"
+import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
 vi.mock("sonner", () => ({ toast: vi.fn() }))
 vi.mock("react-i18next", () => ({
@@ -15,7 +17,38 @@ vi.mock("react-i18next", () => ({
 }))
 vi.mock("@/api/ddns", () => ({ createDDNSProfile: vi.fn(), updateDDNSProfile: vi.fn() }))
 
+beforeEach(() => {
+    vi.mocked(createDDNSProfile).mockReset().mockResolvedValue(1)
+    vi.mocked(updateDDNSProfile).mockReset().mockResolvedValue(undefined)
+})
 afterEach(cleanup)
+
+async function openCard(data?: ModelDDNSProfile) {
+    render(<DDNSCard data={data} providers={["dummy", "webhook"]} mutate={vi.fn() as never} />)
+    await act(async () => {
+        fireEvent.click(screen.getAllByRole("button")[0])
+    })
+}
+async function submit() {
+    await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
+    })
+    // Let the async validation and submit handler settle.
+    await act(async () => {
+        await new Promise((r) => setTimeout(r, 0))
+    })
+}
+const savedProfile = {
+    id: 7,
+    name: "Example",
+    provider: "webhook",
+    domains: ["www.example.com"],
+    max_retries: 3,
+    enable_ipv4: true,
+    enable_ipv6: false,
+    // Fields the API omits when they are empty: no webhook method or request
+    // type was ever chosen, and the saved credential 2 is never sent back.
+} as unknown as ModelDDNSProfile
 
 // The placeholders the dashboard's webhook provider replaces
 // (pkg/ddns/webhook/webhook.go, formatWebhookString).
@@ -96,4 +129,89 @@ test.each([
     // The field name must not run into the surrounding words.
     expect(texts.ShowHelp).toMatch(/(\{\{field\}\}(\s|$))|([:：]\s*\{\{field\}\}$)/)
     expect(placeholdersIn(texts.PlaceholdersHint).sort()).toEqual([...PLACEHOLDERS].sort())
+})
+
+test("a new profile defaults to GET and JSON instead of empty selects", async () => {
+    await openCard()
+    const dialog = screen.getByRole("dialog")
+    expect(dialog.textContent).toContain("GET")
+    expect(dialog.textContent).toContain("JSON")
+    await act(async () => {
+        fireEvent.change(screen.getByPlaceholderText("My DDNS Profile"), {
+            target: { value: "Example" },
+        })
+    })
+    await submit()
+    expect(createDDNSProfile).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(createDDNSProfile).mock.calls[0][0]).toMatchObject({
+        webhook_method: 1,
+        webhook_request_type: 1,
+    })
+})
+
+test.each([
+    ["neither", {}],
+    ["only the request type", { webhook_request_type: 1, webhook_request_body: '{"ip":"#ip#"}' }],
+    ["only the method", { webhook_method: 2 }],
+])(
+    "editing a profile saved with %s of method and request type keeps them as saved",
+    async (_case, saved) => {
+        await openCard({ ...savedProfile, ...saved } as ModelDDNSProfile)
+        await submit()
+        expect(updateDDNSProfile).toHaveBeenCalledTimes(1)
+        const sent = vi.mocked(updateDDNSProfile).mock.calls[0][1]
+        expect(sent.webhook_method).toBe((saved as ModelDDNSProfile).webhook_method)
+        expect(sent.webhook_request_type).toBe((saved as ModelDDNSProfile).webhook_request_type)
+    },
+)
+
+test("empty selects show their placeholders when editing", async () => {
+    await openCard(savedProfile)
+    expect(screen.getByText("DDNSForm.SelectRequestMethod")).toBeTruthy()
+    expect(screen.getByText("DDNSForm.SelectRequestType")).toBeTruthy()
+    cleanup()
+    await openCard({ ...savedProfile, provider: "" } as ModelDDNSProfile)
+    expect(screen.getByText("DDNSForm.SelectProvider")).toBeTruthy()
+})
+
+test("selects with a saved value show it, not the placeholder", async () => {
+    await openCard({
+        ...savedProfile,
+        webhook_method: 2,
+        webhook_request_type: 2,
+    } as ModelDDNSProfile)
+    expect(screen.queryByText("DDNSForm.SelectRequestMethod")).toBeNull()
+    expect(screen.queryByText("DDNSForm.SelectRequestType")).toBeNull()
+    const dialog = screen.getByRole("dialog")
+    expect(dialog.textContent).toContain("POST")
+    expect(dialog.textContent).toContain("Form")
+    expect(dialog.textContent).toContain("webhook")
+})
+
+test("more than 10 retry attempts is rejected before submitting", async () => {
+    await openCard(savedProfile)
+    const retries = screen.getByDisplayValue("3")
+    expect(retries.getAttribute("max")).toBe("10")
+    // The browser already refuses to submit past max; drop it to check that
+    // the form's own validation rejects the value as well.
+    retries.removeAttribute("max")
+    await act(async () => {
+        fireEvent.change(retries, { target: { value: "11" } })
+    })
+    await submit()
+    expect(updateDDNSProfile).not.toHaveBeenCalled()
+    await act(async () => {
+        fireEvent.change(retries, { target: { value: "10" } })
+    })
+    await submit()
+    expect(updateDDNSProfile).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(updateDDNSProfile).mock.calls[0][1]).toMatchObject({ max_retries: 10 })
+})
+
+test("the keep-credential hint shows only when editing", async () => {
+    await openCard()
+    expect(screen.queryByText("DDNSForm.CredentialSecretKeepHint")).toBeNull()
+    cleanup()
+    await openCard(savedProfile)
+    expect(screen.getByText("DDNSForm.CredentialSecretKeepHint")).toBeTruthy()
 })

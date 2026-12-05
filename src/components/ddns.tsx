@@ -60,6 +60,23 @@ export const webhookRequestBodyExample = `{
   "domain": "#domain#"
 }`
 
+// Defaults for new profiles only. Both fields are optional in the API, and the
+// selects used to start empty: a webhook saved that way fails every update,
+// since without a request type the dashboard rejects any method other than GET
+// and DELETE, and an empty method is sent as GET. GET (what an empty method
+// already meant) and JSON are also the notifier form's defaults. Saved profiles
+// keep what they have: filling in only the missing one of the two would change
+// how an existing webhook is sent (an empty method with a JSON body is sent as
+// GET with that body, an explicit GET sends none).
+const defaultWebhookMethod = 1 // GET, see ddnsTypes
+const defaultWebhookRequestType = 1 // JSON, see ddnsRequestTypes
+
+// Select value for a form field. An unset field must stay undefined so the
+// select shows its placeholder; `${undefined}` would select the nonexistent
+// item "undefined" and leave the select blank.
+const selectValue = (v: unknown) =>
+    v === undefined || v === null || v === "" ? undefined : String(v)
+
 // Help icon next to a field label. The text opens on click (or Enter/Space),
 // so it also works on touch screens and with the keyboard.
 const FieldHelp = ({ label, children }: { label: string; children: ReactNode }) => (
@@ -86,7 +103,7 @@ interface DDNSCardProps {
 }
 
 const ddnsFormSchema = z.object({
-    max_retries: z.coerce.number().int().min(1),
+    max_retries: z.coerce.number().int().min(1).max(10),
     enable_ipv4: asOptionalField(z.boolean()),
     enable_ipv6: asOptionalField(z.boolean()),
     name: z.string().min(1),
@@ -137,8 +154,8 @@ export const DDNSCard: React.FC<DDNSCardProps> = ({ data, providers, mutate }) =
                   access_id: "",
                   access_secret: "",
                   webhook_url: "",
-                  webhook_method: undefined,
-                  webhook_request_type: undefined,
+                  webhook_method: defaultWebhookMethod,
+                  webhook_request_type: defaultWebhookRequestType,
                   webhook_request_body: "",
                   webhook_headers: "",
               }
@@ -218,11 +235,15 @@ export const DDNSCard: React.FC<DDNSCardProps> = ({ data, providers, mutate }) =
                                             <FormLabel>{t("Provider")}</FormLabel>
                                             <Select
                                                 onValueChange={field.onChange}
-                                                defaultValue={`${field.value}`}
+                                                defaultValue={selectValue(field.value)}
                                             >
                                                 <FormControl>
                                                     <SelectTrigger>
-                                                        <SelectValue placeholder="Select service type" />
+                                                        <SelectValue
+                                                            placeholder={t(
+                                                                "DDNSForm.SelectProvider",
+                                                            )}
+                                                        />
                                                     </SelectTrigger>
                                                 </FormControl>
                                                 <SelectContent>
@@ -292,6 +313,11 @@ export const DDNSCard: React.FC<DDNSCardProps> = ({ data, providers, mutate }) =
                                             <FormControl>
                                                 <Input placeholder="Token Secret" {...field} />
                                             </FormControl>
+                                            {data && (
+                                                <FormDescription>
+                                                    {t("DDNSForm.CredentialSecretKeepHint")}
+                                                </FormDescription>
+                                            )}
                                             <FormMessage />
                                         </FormItem>
                                     )}
@@ -318,6 +344,8 @@ export const DDNSCard: React.FC<DDNSCardProps> = ({ data, providers, mutate }) =
                                                 <FormControl>
                                                     <Input
                                                         type="number"
+                                                        min={1}
+                                                        max={10}
                                                         placeholder="3"
                                                         value={String(value ?? "")}
                                                         {...fieldProps}
@@ -364,11 +392,15 @@ export const DDNSCard: React.FC<DDNSCardProps> = ({ data, providers, mutate }) =
                                             <FormLabel>Webhook {t("RequestMethod")}</FormLabel>
                                             <Select
                                                 onValueChange={field.onChange}
-                                                defaultValue={`${field.value}`}
+                                                defaultValue={selectValue(field.value)}
                                             >
                                                 <FormControl>
                                                     <SelectTrigger>
-                                                        <SelectValue placeholder="Webhook Request Method" />
+                                                        <SelectValue
+                                                            placeholder={t(
+                                                                "DDNSForm.SelectRequestMethod",
+                                                            )}
+                                                        />
                                                     </SelectTrigger>
                                                 </FormControl>
                                                 <SelectContent>
@@ -391,11 +423,15 @@ export const DDNSCard: React.FC<DDNSCardProps> = ({ data, providers, mutate }) =
                                             <FormLabel>Webhook {t("RequestType")}</FormLabel>
                                             <Select
                                                 onValueChange={field.onChange}
-                                                defaultValue={`${field.value}`}
+                                                defaultValue={selectValue(field.value)}
                                             >
                                                 <FormControl>
                                                     <SelectTrigger>
-                                                        <SelectValue placeholder="Webhook Request Type" />
+                                                        <SelectValue
+                                                            placeholder={t(
+                                                                "DDNSForm.SelectRequestType",
+                                                            )}
+                                                        />
                                                     </SelectTrigger>
                                                 </FormControl>
                                                 <SelectContent>
