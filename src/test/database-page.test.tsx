@@ -1087,6 +1087,78 @@ test("without SQLite history switching back on after turning off saves nothing",
     expect(mocks.retention).not.toHaveBeenCalled()
 })
 
+function rerenderPage(view: ReturnType<typeof renderPage>) {
+    view.rerender(
+        <MemoryRouter>
+            <DatabasePage />
+        </MemoryRouter>,
+    )
+}
+
+test("a non-zero draft cannot be saved once the history leaves SQLite; turning off still can", async () => {
+    usage = { data: makeUsage({ auto_retention_days: 90 }) }
+    mocks.retention.mockResolvedValue({ retention_days: 0 })
+    const view = renderPage()
+    fireEvent.change(screen.getByLabelText("Database.AutoCleanup.Retention"), {
+        target: { value: "120" },
+    })
+    const save = () => screen.getByText("Database.AutoCleanup.Save") as HTMLButtonElement
+    expect(save().disabled).toBe(false)
+
+    // A refresh reports that the history is no longer stored in SQLite.
+    usage = {
+        data: makeUsage({ history_available: false, history_rows: 0, auto_retention_days: 90 }),
+    }
+    rerenderPage(view)
+    expect(screen.getByTestId("database-auto-status").textContent).toBe(
+        'Database.AutoCleanup.StatusInactive {"days":90}',
+    )
+    expect(save().disabled).toBe(true)
+    fireEvent.click(save())
+    expect(screen.queryByTestId("database-auto-confirm")).toBeNull()
+    expect(mocks.retention).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole("switch"))
+    expect(save().disabled).toBe(false)
+    fireEvent.click(save())
+    await waitFor(() => expect(mocks.retention).toHaveBeenCalledWith(0))
+    expect(mocks.retention).toHaveBeenCalledTimes(1)
+})
+
+test("an open confirmation for a non-zero retention closes when the history leaves SQLite", () => {
+    usage = { data: makeUsage({ auto_retention_days: 90 }) }
+    const view = renderPage()
+    fireEvent.change(screen.getByLabelText("Database.AutoCleanup.Retention"), {
+        target: { value: "120" },
+    })
+    fireEvent.click(screen.getByText("Database.AutoCleanup.Save"))
+    expect(screen.getByTestId("database-auto-confirm")).toBeTruthy()
+
+    usage = {
+        data: makeUsage({ history_available: false, history_rows: 0, auto_retention_days: 90 }),
+    }
+    rerenderPage(view)
+    expect(screen.queryByTestId("database-auto-confirm")).toBeNull()
+    expect(screen.queryByText("Database.AutoCleanup.ConfirmRun")).toBeNull()
+    expect(mocks.retention).not.toHaveBeenCalled()
+})
+
+test("a draft turned on from off cannot be saved once the history leaves SQLite", () => {
+    usage = { data: makeUsage({ auto_retention_days: 0 }) }
+    const view = renderPage()
+    fireEvent.click(screen.getByRole("switch"))
+    fireEvent.click(screen.getByText("Database.AutoCleanup.Save"))
+    expect(screen.getByTestId("database-auto-confirm")).toBeTruthy()
+
+    usage = {
+        data: makeUsage({ history_available: false, history_rows: 0, auto_retention_days: 0 }),
+    }
+    rerenderPage(view)
+    expect(screen.queryByTestId("database-auto-confirm")).toBeNull()
+    expect((screen.getByText("Database.AutoCleanup.Save") as HTMLButtonElement).disabled).toBe(true)
+    expect(mocks.retention).not.toHaveBeenCalled()
+})
+
 test("a running automatic cleanup is shown and blocks the manual one", () => {
     usage = {
         data: makeUsage({
