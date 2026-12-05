@@ -14,6 +14,7 @@ import {
 import {
     Form,
     FormControl,
+    FormDescription,
     FormField,
     FormItem,
     FormLabel,
@@ -21,6 +22,7 @@ import {
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
     Select,
@@ -35,7 +37,8 @@ import { asOptionalField } from "@/lib/utils"
 import { ModelDDNSProfile } from "@/types"
 import { ddnsRequestTypes, ddnsTypes } from "@/types"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useState } from "react"
+import { CircleHelp } from "lucide-react"
+import { ReactNode, useState } from "react"
 import { useForm } from "react-hook-form"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -43,6 +46,38 @@ import { KeyedMutator } from "swr"
 import { z } from "zod"
 
 import { Textarea } from "./ui/textarea"
+
+// Example webhook URL. It is longer than the input, so the hint below shows
+// it in full as well.
+export const webhookURLExample =
+    "https://ddns.example.com/update?hostname=#domain#&type=#record#&ip=#ip#"
+
+// Example request body for the webhook provider. It must stay valid JSON: the
+// dashboard substitutes placeholders without adding quotes (JSON type), and
+// parses the template as a JSON object (Form type).
+export const webhookRequestBodyExample = `{
+  "ip": "#ip#",
+  "domain": "#domain#"
+}`
+
+// Help icon next to a field label. The text opens on click (or Enter/Space),
+// so it also works on touch screens and with the keyboard.
+const FieldHelp = ({ label, children }: { label: string; children: ReactNode }) => (
+    <Popover>
+        <PopoverTrigger asChild>
+            <button
+                type="button"
+                aria-label={label}
+                className="inline-flex items-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+                <CircleHelp className="h-4 w-4" />
+            </button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-80 space-y-2 text-sm">
+            {children}
+        </PopoverContent>
+    </Popover>
+)
 
 interface DDNSCardProps {
     data?: ModelDDNSProfile
@@ -222,7 +257,16 @@ export const DDNSCard: React.FC<DDNSCardProps> = ({ data, providers, mutate }) =
                                     name="access_id"
                                     render={({ field }) => (
                                         <FormItem>
-                                            <FormLabel>{t("Credential")} 1</FormLabel>
+                                            <div className="flex items-center gap-1.5">
+                                                <FormLabel>{t("Credential")} 1</FormLabel>
+                                                <FieldHelp
+                                                    label={t("DDNSForm.ShowHelp", {
+                                                        field: `${t("Credential")} 1`,
+                                                    })}
+                                                >
+                                                    <p>{t("DDNSForm.CredentialIDHint")}</p>
+                                                </FieldHelp>
+                                            </div>
                                             <FormControl>
                                                 <Input placeholder="Token ID" {...field} />
                                             </FormControl>
@@ -235,7 +279,16 @@ export const DDNSCard: React.FC<DDNSCardProps> = ({ data, providers, mutate }) =
                                     name="access_secret"
                                     render={({ field }) => (
                                         <FormItem>
-                                            <FormLabel>{t("Credential")} 2</FormLabel>
+                                            <div className="flex items-center gap-1.5">
+                                                <FormLabel>{t("Credential")} 2</FormLabel>
+                                                <FieldHelp
+                                                    label={t("DDNSForm.ShowHelp", {
+                                                        field: `${t("Credential")} 2`,
+                                                    })}
+                                                >
+                                                    <p>{t("DDNSForm.CredentialSecretHint")}</p>
+                                                </FieldHelp>
+                                            </div>
                                             <FormControl>
                                                 <Input placeholder="Token Secret" {...field} />
                                             </FormControl>
@@ -250,7 +303,18 @@ export const DDNSCard: React.FC<DDNSCardProps> = ({ data, providers, mutate }) =
                                         const { value, ...fieldProps } = field
                                         return (
                                             <FormItem>
-                                                <FormLabel>{t("MaximumRetryAttempts")}</FormLabel>
+                                                <div className="flex items-center gap-1.5">
+                                                    <FormLabel>
+                                                        {t("MaximumRetryAttempts")}
+                                                    </FormLabel>
+                                                    <FieldHelp
+                                                        label={t("DDNSForm.ShowHelp", {
+                                                            field: t("MaximumRetryAttempts"),
+                                                        })}
+                                                    >
+                                                        <p>{t("DDNSForm.MaxRetriesHint")}</p>
+                                                    </FieldHelp>
+                                                </div>
                                                 <FormControl>
                                                     <Input
                                                         type="number"
@@ -269,12 +333,24 @@ export const DDNSCard: React.FC<DDNSCardProps> = ({ data, providers, mutate }) =
                                     name="webhook_url"
                                     render={({ field }) => (
                                         <FormItem>
-                                            <FormLabel>Webhook URL</FormLabel>
+                                            <div className="flex items-center gap-1.5">
+                                                <FormLabel>Webhook URL</FormLabel>
+                                                <FieldHelp
+                                                    label={t("DDNSForm.ShowHelp", {
+                                                        field: "Webhook URL",
+                                                    })}
+                                                >
+                                                    <p>{t("DDNSForm.WebhookURLHint")}</p>
+                                                    <p className="break-all">
+                                                        {t("DDNSForm.WebhookURLExample", {
+                                                            url: webhookURLExample,
+                                                        })}
+                                                    </p>
+                                                    <p>{t("DDNSForm.PlaceholdersHint")}</p>
+                                                </FieldHelp>
+                                            </div>
                                             <FormControl>
-                                                <Input
-                                                    placeholder="https://ddns.example.com/?record=#record#"
-                                                    {...field}
-                                                />
+                                                <Input placeholder={webhookURLExample} {...field} />
                                             </FormControl>
                                             <FormMessage />
                                         </FormItem>
@@ -341,7 +417,16 @@ export const DDNSCard: React.FC<DDNSCardProps> = ({ data, providers, mutate }) =
                                     name="webhook_headers"
                                     render={({ field }) => (
                                         <FormItem>
-                                            <FormLabel>Webhook {t("RequestHeader")}</FormLabel>
+                                            <div className="flex items-center gap-1.5">
+                                                <FormLabel>Webhook {t("RequestHeader")}</FormLabel>
+                                                <FieldHelp
+                                                    label={t("DDNSForm.ShowHelp", {
+                                                        field: `Webhook ${t("RequestHeader")}`,
+                                                    })}
+                                                >
+                                                    <p>{t("DDNSForm.HeadersHint")}</p>
+                                                </FieldHelp>
+                                            </div>
                                             <FormControl>
                                                 <Textarea
                                                     className="resize-y"
@@ -358,14 +443,27 @@ export const DDNSCard: React.FC<DDNSCardProps> = ({ data, providers, mutate }) =
                                     name="webhook_request_body"
                                     render={({ field }) => (
                                         <FormItem>
-                                            <FormLabel>Webhook {t("RequestBody")}</FormLabel>
+                                            <div className="flex items-center gap-1.5">
+                                                <FormLabel>Webhook {t("RequestBody")}</FormLabel>
+                                                <FieldHelp
+                                                    label={t("DDNSForm.ShowHelp", {
+                                                        field: `Webhook ${t("RequestBody")}`,
+                                                    })}
+                                                >
+                                                    <p>{t("DDNSForm.RequestBodyHint")}</p>
+                                                    <p>{t("DDNSForm.PlaceholdersHint")}</p>
+                                                </FieldHelp>
+                                            </div>
                                             <FormControl>
                                                 <Textarea
                                                     className="resize-y"
-                                                    placeholder='{&#13;&#10; "ip": #ip#,&#13;&#10; "domain": "#domain#"&#13;&#10;}'
+                                                    placeholder={webhookRequestBodyExample}
                                                     {...field}
                                                 />
                                             </FormControl>
+                                            <FormDescription>
+                                                {t("DDNSForm.RequestBodyShortHint")}
+                                            </FormDescription>
                                             <FormMessage />
                                         </FormItem>
                                     )}
@@ -384,6 +482,13 @@ export const DDNSCard: React.FC<DDNSCardProps> = ({ data, providers, mutate }) =
                                                     <Label className="text-sm">
                                                         {t("Enable")} IPv4
                                                     </Label>
+                                                    <FieldHelp
+                                                        label={t("DDNSForm.ShowHelp", {
+                                                            field: "IPv4/IPv6",
+                                                        })}
+                                                    >
+                                                        <p>{t("DDNSForm.IPVersionHint")}</p>
+                                                    </FieldHelp>
                                                 </div>
                                             </FormControl>
                                             <FormMessage />
