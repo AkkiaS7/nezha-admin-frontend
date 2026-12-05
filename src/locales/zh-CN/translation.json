@@ -624,6 +624,8 @@
             "Compact": "压缩数据库"
         },
         "Compact": {
+            "NoSpace": "压缩需要约 {{required}} 的磁盘空间，当前剩余 {{free}}。",
+            "Incremental": "现场压缩分批回收空闲页，无需额外的临时磁盘空间。",
             "Title": "确定压缩数据库？",
             "NoDeletion": "只压缩数据库文件，不删除任何记录。",
             "Run": "压缩",

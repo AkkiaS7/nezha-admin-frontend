@@ -624,6 +624,8 @@
             "Compact": "Compact database"
         },
         "Compact": {
+            "NoSpace": "Compaction needs about {{required}} of free disk space. {{free}} is available.",
+            "Incremental": "Online compaction reclaims free pages in batches without extra temporary disk space.",
             "Title": "Compact the database?",
             "NoDeletion": "Only the database file is compacted; no records are deleted.",
             "Run": "Compact",

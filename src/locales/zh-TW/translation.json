@@ -600,6 +600,8 @@
             "Compact": "壓縮資料庫"
         },
         "Compact": {
+            "NoSpace": "壓縮需要約 {{required}} 的磁碟空間，目前剩餘 {{free}}。",
+            "Incremental": "現場壓縮分批回收空閒頁，無需額外的暫存磁碟空間。",
             "Title": "確定壓縮資料庫？",
             "NoDeletion": "只壓縮資料庫檔案，不刪除任何記錄。",
             "Run": "壓縮",

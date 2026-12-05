@@ -1160,3 +1160,100 @@ test("low disk space on a non-incremental database still blocks both compactions
         "Database.Mode.RestartNoSpace",
     )
 })
+
+test("a measured full disk disables the compaction button and explains the required space", () => {
+    usage = {
+        data: makeUsage({
+            vacuum_recommended: true,
+            compact_available: true,
+            restart_available: true,
+            disk_free_known: true,
+            disk_free: 0,
+        }),
+    }
+    renderPage()
+    expect(
+        screen.getByRole<HTMLButtonElement>("button", {
+            name: "Database.VacuumRecommended.Compact",
+        }).disabled,
+    ).toBe(true)
+    const notice = screen.getByTestId("database-vacuum-recommended")
+    expect(notice.textContent).toContain('Database.Compact.NoSpace {"required":')
+    expect(notice.textContent).toMatch(/"free":"0\s*B/)
+    expect(notice.textContent).not.toContain("Database.VacuumRecommended.CompactRestart")
+    expect(mocks.compact).not.toHaveBeenCalled()
+})
+
+test.each([
+    { label: "unknown disk space", disk: { disk_free: 0, disk_free_known: false } },
+    { label: "an old dashboard without disk_free_known", disk: { disk_free: 0 } },
+])("$label keeps compaction available", ({ disk }) => {
+    usage = {
+        data: makeUsage({
+            vacuum_recommended: true,
+            compact_available: true,
+            restart_available: true,
+            ...disk,
+        }),
+    }
+    renderPage()
+    const open = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Database.VacuumRecommended.Compact",
+    })
+    expect(open.disabled).toBe(false)
+    expect(screen.getByTestId("database-usage").textContent).toContain("Database.Unknown")
+    fireEvent.click(open)
+    expect(
+        screen.getByRole<HTMLInputElement>("radio", { name: /^Database.Mode.restart/ }).disabled,
+    ).toBe(false)
+    expect(screen.queryByText(/^Database.Compact.NoSpace/)).toBeNull()
+})
+
+test("incremental online compaction remains available when a full restart compaction will not fit", () => {
+    usage = {
+        data: makeUsage({
+            vacuum_recommended: true,
+            compact_available: true,
+            restart_available: true,
+            incremental_vacuum: true,
+            disk_free_known: true,
+            disk_free: 0,
+        }),
+    }
+    renderPage()
+    fireEvent.click(screen.getByRole("button", { name: "Database.VacuumRecommended.Compact" }))
+    const online = screen.getByRole<HTMLInputElement>("radio", { name: /^Database.Mode.online/ })
+    const restart = screen.getByRole<HTMLInputElement>("radio", { name: /^Database.Mode.restart/ })
+    expect(online.checked).toBe(true)
+    expect(online.disabled).toBe(false)
+    expect(restart.disabled).toBe(true)
+    expect(restart.labels?.[0].textContent).toContain('Database.Compact.NoSpace {"required":')
+    expect(online.labels?.[0].textContent).toContain("Database.Compact.Incremental")
+})
+
+test("the open compaction dialog prevents submission when available space drops", () => {
+    const initial = makeUsage({
+        vacuum_recommended: true,
+        compact_available: true,
+        restart_available: true,
+        disk_free_known: true,
+    })
+    usage = { data: initial }
+    const { rerender } = renderPage()
+    fireEvent.click(screen.getByRole("button", { name: "Database.VacuumRecommended.Compact" }))
+    const submit = screen.getByRole<HTMLButtonElement>("button", { name: "Database.Compact.Run" })
+    expect(submit.disabled).toBe(false)
+
+    usage = { data: { ...initial, disk_free: 0 } }
+    rerender(
+        <MemoryRouter>
+            <DatabasePage />
+        </MemoryRouter>,
+    )
+    expect(submit.disabled).toBe(true)
+    const restart = screen.getByRole<HTMLInputElement>("radio", { name: /^Database.Mode.restart/ })
+    expect(restart.disabled).toBe(true)
+    expect(restart.labels?.[0].textContent).toContain('Database.Compact.NoSpace {"required":')
+    fireEvent.click(submit)
+    expect(mocks.compact).not.toHaveBeenCalled()
+})
