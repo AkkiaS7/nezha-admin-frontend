@@ -680,6 +680,7 @@
             "Unavailable": "服务监控历史没有存放在 SQLite 中（例如已启用 TSDB），自动清理不适用。",
             "StatusOff": "当前：已关闭，不会自动删除任何历史。",
             "StatusOn": "当前：已开启，按计划（默认每天 03:00）删除早于 {{days}} 天的历史。",
+            "StatusInactive": "已保存：保留 {{days}} 天，但服务监控历史不在 SQLite 中时不会执行。如果历史重新存入 SQLite，会按此设置恢复执行；不需要的话请关闭。",
             "Enable": "每天自动清理",
             "Retention": "保留天数",
             "DaysUnit": "天",

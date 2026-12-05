@@ -1048,6 +1048,45 @@ test("without SQLite history the automatic cleanup is shown disabled", () => {
     expect(screen.queryByTestId("database-cleanup")).toBeNull()
 })
 
+test("without SQLite history a saved automatic cleanup is shown as inactive and can only be turned off", async () => {
+    usage = {
+        data: makeUsage({ history_available: false, history_rows: 0, auto_retention_days: 90 }),
+    }
+    mocks.retention.mockResolvedValue({ retention_days: 0 })
+    renderPage()
+    expect(screen.getByTestId("database-auto-unavailable")).toBeTruthy()
+    expect(screen.getByTestId("database-auto-status").textContent).toBe(
+        'Database.AutoCleanup.StatusInactive {"days":90}',
+    )
+    const sw = screen.getByRole("switch") as HTMLButtonElement
+    expect(sw.getAttribute("aria-checked")).toBe("true")
+    expect(sw.disabled).toBe(false)
+    // The days cannot be changed, so nothing but turning it off can be saved.
+    const days = screen.getByLabelText("Database.AutoCleanup.Retention") as HTMLInputElement
+    expect(days.disabled).toBe(true)
+    expect((screen.getByText("Database.AutoCleanup.Save") as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.click(sw)
+    fireEvent.click(screen.getByText("Database.AutoCleanup.Save"))
+    expect(screen.queryByTestId("database-auto-confirm")).toBeNull()
+    await waitFor(() => expect(mocks.retention).toHaveBeenCalledWith(0))
+    await waitFor(() => expect(mocks.success).toHaveBeenCalledWith("Database.AutoCleanup.Disabled"))
+})
+
+test("without SQLite history switching back on after turning off saves nothing", () => {
+    usage = {
+        data: makeUsage({ history_available: false, history_rows: 0, auto_retention_days: 90 }),
+    }
+    renderPage()
+    const sw = screen.getByRole("switch")
+    fireEvent.click(sw)
+    fireEvent.click(sw)
+    const save = screen.getByText("Database.AutoCleanup.Save") as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    fireEvent.click(save)
+    expect(mocks.retention).not.toHaveBeenCalled()
+})
+
 test("a running automatic cleanup is shown and blocks the manual one", () => {
     usage = {
         data: makeUsage({
