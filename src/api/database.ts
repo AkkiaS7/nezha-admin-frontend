@@ -98,7 +98,18 @@ export interface DatabaseUsage {
     auto_retention_days?: number
     /** Present only when retention_days was passed. */
     estimate?: HistoryCleanupEstimate
+    /**
+     * The last cleanup or compaction started from the admin panel. On
+     * dashboards without auto_job it may also hold an automatic cleanup
+     * (trigger "auto").
+     */
     job: DatabaseCleanupJob
+    /**
+     * The last (or running) daily automatic cleanup, kept apart from job so
+     * neither overwrites the other; idle before the first run. Missing on
+     * older dashboards.
+     */
+    auto_job?: DatabaseCleanupJob
 }
 
 export interface HistoryCleanupRequest {
@@ -182,6 +193,21 @@ export function supportsAutoCleanup(usage: DatabaseUsage | undefined): boolean {
 
 export function isAutoJob(job: DatabaseCleanupJob | undefined): boolean {
     return job?.trigger === "auto"
+}
+
+/**
+ * The automatic cleanup to show: auto_job where the dashboard keeps it apart,
+ * otherwise the shared job when it was started automatically.
+ */
+export function autoJobOf(usage: DatabaseUsage | undefined): DatabaseCleanupJob | undefined {
+    if (!usage) return undefined
+    if (usage.auto_job) return usage.auto_job
+    return isAutoJob(usage.job) ? usage.job : undefined
+}
+
+/** A cleanup or compaction of either kind is running: the maintenance lock is taken. */
+export function anyJobRunning(usage: DatabaseUsage | undefined): boolean {
+    return isJobRunning(usage?.job.state) || isJobRunning(usage?.auto_job?.state)
 }
 
 /**

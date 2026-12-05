@@ -599,3 +599,45 @@ test("with the automatic cleanup off, an idle page does not poll", async () => {
     await tick(60000)
     expect(pollCalls()).toBe(idle)
 })
+
+// Dashboards that keep the automatic cleanup apart (auto_job): job holds only
+// the manual jobs, and the two never overwrite each other.
+const separate = (
+    manual: DatabaseCleanupJob,
+    autoState: DatabaseCleanupJob["state"],
+    over: Partial<DatabaseCleanupJob> = {},
+): DatabaseUsage => ({
+    ...usage("idle"),
+    auto_retention_days: 30,
+    job: manual,
+    auto_job:
+        autoState === "idle"
+            ? job("idle")
+            : {
+                  ...job(autoState),
+                  trigger: "auto",
+                  vacuum_mode: "none",
+                  started_at: THIS_JOB,
+                  ...over,
+              },
+})
+
+test("a separate automatic cleanup is polled quickly, blocks the manual one and is announced", async () => {
+    mocks.get.mockResolvedValueOnce(separate(job("idle"), "deleting", { deleted_rows: 1200 }))
+    renderPage()
+    await tick(0)
+    expect(screen.getByTestId("database-auto-running")).toBeTruthy()
+    expect(screen.getByTestId("database-auto-blocking")).toBeTruthy()
+    const before = pollCalls()
+    mocks.get.mockResolvedValue(
+        separate(job("idle"), "succeeded", {
+            vacuum_skipped: "not_requested",
+            finished_at: "2000-01-02T00:05:00Z",
+        }),
+    )
+    await tick(2000)
+    expect(pollCalls()).toBeGreaterThan(before)
+    expect(toasts.success).toHaveBeenCalledWith("Database.AutoCleanup.Finished")
+    expect(screen.queryByTestId("database-auto-running")).toBeNull()
+    expect(screen.queryByTestId("database-auto-blocking")).toBeNull()
+})
