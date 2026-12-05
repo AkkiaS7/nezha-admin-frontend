@@ -2,7 +2,10 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
 import { FetcherError } from "../api/api"
 import {
+    DatabaseCleanupJob,
     DatabaseUsage,
+    anyJobRunning,
+    autoJobOf,
     canCompact,
     compactionSkippedForDisk,
     databaseErrorKind,
@@ -375,4 +378,35 @@ test("the temporary space is checked per mode: an incremental restart still need
     expect(vacuumRequiredSize(plain, "online")).toBe(500)
     expect(vacuumRequiredSize(plain, "restart")).toBe(500)
     expect(defaultVacuumMode({ ...plain, restart_available: true })).toBe("none")
+})
+
+test("the automatic cleanup is read from auto_job, or from job on older dashboards", () => {
+    const j = (over: Partial<DatabaseCleanupJob>): DatabaseCleanupJob => ({
+        state: "idle",
+        retention_days: 0,
+        vacuum: false,
+        deleted_rows: 0,
+        freed_size: 0,
+        vacuum_skipped: "",
+        started_at: "",
+        finished_at: "",
+        error: "",
+        ...over,
+    })
+    const u = (over: Partial<DatabaseUsage>) =>
+        ({ history_available: true, job: j({}), ...over }) as DatabaseUsage
+    const manual = j({ state: "succeeded", compact_only: true })
+    const auto = j({ state: "failed", trigger: "auto" })
+    // auto_job present: job is manual, even an idle auto_job wins.
+    expect(autoJobOf(u({ job: manual, auto_job: auto }))).toBe(auto)
+    expect(autoJobOf(u({ job: manual, auto_job: j({}) }))?.state).toBe("idle")
+    // Older dashboards: job holds the automatic cleanup only when triggered automatically.
+    expect(autoJobOf(u({ job: auto }))).toBe(auto)
+    expect(autoJobOf(u({ job: manual }))).toBeUndefined()
+    expect(autoJobOf(undefined)).toBeUndefined()
+
+    expect(anyJobRunning(u({ job: manual, auto_job: j({ state: "deleting" }) }))).toBe(true)
+    expect(anyJobRunning(u({ job: j({ state: "vacuuming" }), auto_job: j({}) }))).toBe(true)
+    expect(anyJobRunning(u({ job: manual, auto_job: auto }))).toBe(false)
+    expect(anyJobRunning(u({ job: manual }))).toBe(false)
 })

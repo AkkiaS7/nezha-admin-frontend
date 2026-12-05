@@ -1,7 +1,7 @@
 import { FetcherError } from "@/api/api"
 import type { DatabaseCleanupJob, DatabaseUsage } from "@/api/database"
 import DatabasePage from "@/routes/database"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
@@ -1157,6 +1157,91 @@ test("a draft turned on from off cannot be saved once the history leaves SQLite"
     expect(screen.queryByTestId("database-auto-confirm")).toBeNull()
     expect((screen.getByText("Database.AutoCleanup.Save") as HTMLButtonElement).disabled).toBe(true)
     expect(mocks.retention).not.toHaveBeenCalled()
+})
+
+test("a manual result and a separate automatic result are shown apart", () => {
+    usage = {
+        data: makeUsage({
+            auto_retention_days: 30,
+            job: makeJob({
+                state: "succeeded",
+                retention_days: 30,
+                vacuum: true,
+                vacuum_mode: "online",
+                deleted_rows: 4000,
+                freed_size: 1024 * 1024,
+                trigger: "manual",
+                started_at: "2026-05-01T10:00:00Z",
+                finished_at: "2026-05-01T10:01:00Z",
+            }),
+            auto_job: makeJob({
+                state: "failed",
+                retention_days: 30,
+                vacuum_mode: "none",
+                vacuum_skipped: "not_requested",
+                deleted_rows: 12,
+                trigger: "auto",
+                started_at: "2026-05-02T03:00:00Z",
+                finished_at: "2026-05-02T03:00:05Z",
+                error: "deleted 12 rows, but the cleanup failed; see the dashboard log for details",
+            }),
+        }),
+    }
+    renderPage()
+    const results = screen.getAllByTestId("database-job-result").map((r) => r.textContent ?? "")
+    expect(results).toHaveLength(2)
+    expect(
+        within(screen.getByTestId("database-cleanup")).getByTestId("database-job-result")
+            .textContent,
+    ).toContain("Database.Result.Succeeded")
+    expect(
+        within(screen.getByTestId("database-auto-cleanup")).getByTestId("database-job-result")
+            .textContent,
+    ).toContain("Database.Result.AutoFailed")
+})
+
+test("an idle auto_job without a trigger shows no automatic result and keeps the manual one", () => {
+    usage = {
+        data: makeUsage({
+            auto_retention_days: 30,
+            job: makeJob({
+                state: "succeeded",
+                retention_days: 30,
+                deleted_rows: 10,
+                trigger: "manual",
+                started_at: "2026-05-01T10:00:00Z",
+            }),
+            auto_job: makeJob(),
+        }),
+    }
+    renderPage()
+    expect(
+        within(screen.getByTestId("database-auto-cleanup")).queryByTestId("database-job-result"),
+    ).toBeNull()
+    expect(screen.queryByTestId("database-auto-running")).toBeNull()
+    expect(screen.queryByTestId("database-auto-blocking")).toBeNull()
+    expect(
+        within(screen.getByTestId("database-cleanup")).getByTestId("database-job-result"),
+    ).toBeTruthy()
+})
+
+test("a running separate automatic cleanup blocks the manual cleanup", () => {
+    usage = {
+        data: makeUsage({
+            auto_retention_days: 30,
+            job: makeJob({ state: "succeeded", compact_only: true, freed_size: 2048 }),
+            auto_job: makeJob({
+                state: "deleting",
+                trigger: "auto",
+                deleted_rows: 3000,
+                started_at: "2026-05-02T03:00:00Z",
+            }),
+        }),
+    }
+    renderPage()
+    expect(screen.getByTestId("database-auto-blocking")).toBeTruthy()
+    expect(screen.getByTestId("database-auto-running").textContent).toContain("3,000")
+    expect((screen.getByText("Database.Cleanup.Run") as HTMLButtonElement).disabled).toBe(true)
 })
 
 test("a running automatic cleanup is shown and blocks the manual one", () => {

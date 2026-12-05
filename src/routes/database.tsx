@@ -12,6 +12,8 @@ import {
     RETENTION_PRESETS,
     RETENTION_WEEK_CHART_DAYS,
     VacuumMode,
+    anyJobRunning,
+    autoJobOf,
     canCompact,
     compactionSkippedForDisk,
     databaseErrorKind,
@@ -132,8 +134,7 @@ export default function DatabasePage() {
                 // revalidation before React re-renders with the POSTed job, and
                 // an earlier visit leaves a running job there as well.
                 const cur = cache.get(DATABASE_USAGE_KEY)?.data as DatabaseUsage | undefined
-                const waiting =
-                    !!cur && (isJobRunning(cur.job.state) || awaitingRestart.current !== null)
+                const waiting = !!cur && (anyJobRunning(cur) || awaitingRestart.current !== null)
                 if (!cur || !waiting || isUnsupportedError(e)) throw e
                 failures.current += 1
                 setPollFailures(failures.current)
@@ -145,7 +146,7 @@ export default function DatabasePage() {
             // Poll quickly while a cleanup is in flight or its restart is
             // awaited, slowly while an automatic cleanup may start.
             refreshInterval: (data) =>
-                isJobRunning(data?.job.state) || awaitingRestart.current !== null
+                anyJobRunning(data) || awaitingRestart.current !== null
                     ? JOB_POLL_MS
                     : data?.history_available && (data.auto_retention_days ?? 0) > 0
                       ? AUTO_IDLE_POLL_MS
@@ -154,9 +155,14 @@ export default function DatabasePage() {
         },
     )
     const job = usage.data?.job
-    const running = isJobRunning(job?.state)
+    // The automatic cleanup, shown in its own card (auto_job, or job on older dashboards).
+    const autoJob = autoJobOf(usage.data)
+    const autoRunning = isJobRunning(autoJob?.state)
+    // Any job holds the maintenance lock, so either kind blocks the manual actions.
+    const running = anyJobRunning(usage.data)
     // The mode of a running manual cleanup; an automatic one is shown in its own card.
-    const runningMode = job && running && !isAutoJob(job) ? jobVacuumMode(job) : undefined
+    const runningMode =
+        job && isJobRunning(job.state) && !isAutoJob(job) ? jobVacuumMode(job) : undefined
     const historyAvailable = !!usage.data?.history_available
 
     const [choice, setChoice] = useState<RetentionChoice>(RETENTION_DEFAULT_DAYS)
@@ -167,7 +173,12 @@ export default function DatabasePage() {
     // The finish time is part of the key so a finished cleanup refetches the estimate.
     const estimate = useSWR<DatabaseUsage>(
         isAdmin && historyAvailable && debouncedDays !== null && !running
-            ? [DATABASE_USAGE_KEY, debouncedDays, job?.finished_at ?? ""]
+            ? [
+                  DATABASE_USAGE_KEY,
+                  debouncedDays,
+                  job?.finished_at ?? "",
+                  usage.data?.auto_job?.finished_at ?? "",
+              ]
             : null,
         ([, d]: [string, number]) => getDatabaseUsage(d),
     )
@@ -233,6 +244,18 @@ export default function DatabasePage() {
         if (job.started_at !== prev.started_at || awaitingRestart.current !== null) return
         announce(job)
     }, [job, announce])
+    // The automatic cleanup kept apart (auto_job) is announced the same way.
+    const separateAutoJob = usage.data?.auto_job
+    const prevAutoJob = useRef<Pick<DatabaseCleanupJob, "state" | "started_at"> | undefined>(
+        separateAutoJob,
+    )
+    useEffect(() => {
+        const prev = prevAutoJob.current
+        prevAutoJob.current = separateAutoJob
+        if (!separateAutoJob || !prev || !isJobRunning(prev.state)) return
+        if (separateAutoJob.started_at !== prev.started_at) return
+        announce(separateAutoJob)
+    }, [separateAutoJob, announce])
 
     // A running cleanup shows the mode it was started with.
     const mode: VacuumMode = runningMode ?? selectedMode
@@ -579,7 +602,7 @@ export default function DatabasePage() {
                                     )}
                                 </div>
                             )}
-                            {job?.compact_only && running && (
+                            {job?.compact_only && isJobRunning(job.state) && (
                                 <p className="mt-3 text-sm" data-testid="database-compact-running">
                                     {t("Database.Compact.Running")}
                                 </p>
@@ -758,7 +781,7 @@ export default function DatabasePage() {
                                     </p>
                                 </fieldset>
 
-                                {running && isAutoJob(job) && (
+                                {autoRunning && (
                                     <p
                                         className="text-muted-foreground text-sm"
                                         data-testid="database-auto-blocking"
@@ -796,12 +819,11 @@ export default function DatabasePage() {
                             key={data.auto_retention_days}
                             savedDays={data.auto_retention_days ?? 0}
                             historyAvailable={data.history_available}
-                            runningRows={running && isAutoJob(job) ? job?.deleted_rows : undefined}
+                            runningRows={autoRunning ? autoJob?.deleted_rows : undefined}
                             result={
-                                job &&
-                                isAutoJob(job) &&
-                                (job.state === "succeeded" || job.state === "failed") ? (
-                                    <JobResult job={job} />
+                                autoJob &&
+                                (autoJob.state === "succeeded" || autoJob.state === "failed") ? (
+                                    <JobResult job={autoJob} auto />
                                 ) : undefined
                             }
                             onSaved={(days) =>
@@ -1010,11 +1032,10 @@ export default function DatabasePage() {
     )
 }
 
-function JobResult({ job }: { job: DatabaseCleanupJob }) {
+function JobResult({ job, auto = isAutoJob(job) }: { job: DatabaseCleanupJob; auto?: boolean }) {
     const { t } = useTranslation()
     const ok = job.state === "succeeded"
     const skipped = compactionSkippedForDisk(job)
-    const auto = isAutoJob(job)
     return (
         <div
             role="status"
