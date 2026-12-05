@@ -13,6 +13,8 @@ import {
     RETENTION_WEEK_CHART_DAYS,
     VacuumMode,
     canCompact,
+    compactionBlockedByDisk,
+    compactionRequiredSize,
     compactionSkippedForDisk,
     databaseErrorKind,
     defaultVacuumMode,
@@ -22,6 +24,7 @@ import {
     isJobRunning,
     isUnsupportedError,
     jobVacuumMode,
+    knownDiskFree,
     parseRetentionDays,
     startCompaction,
     startHistoryCleanup,
@@ -350,7 +353,7 @@ export default function DatabasePage() {
         if (est && restartBlocked && !vacuumBlocked)
             return t("Database.Mode.RestartNoSpace", {
                 required: formatBytes(vacuumRequiredSize(est, "restart")),
-                free: formatBytes(est.disk_free),
+                free: formatBytes(knownDiskFree(est) ?? 0),
             })
         return withDuration("Database.Mode.RestartDetail", est?.estimate?.restart_downtime_seconds)
     }
@@ -379,10 +382,13 @@ export default function DatabasePage() {
             if (vacuumBlocked)
                 return t("Database.Cleanup.VacuumNoSpace", {
                     required,
-                    free: formatBytes(est.disk_free),
+                    free: formatBytes(knownDiskFree(est) ?? 0),
                 })
-            return est.disk_free > 0
-                ? t("Database.Cleanup.VacuumHint", { required, free: formatBytes(est.disk_free) })
+            return knownDiskFree(est) !== null
+                ? t("Database.Cleanup.VacuumHint", {
+                      required,
+                      free: formatBytes(knownDiskFree(est) ?? 0),
+                  })
                 : t("Database.Cleanup.VacuumHintNoFree", { required })
         }
         if (running || days === null) return t("Database.Cleanup.VacuumHintBase")
@@ -405,12 +411,38 @@ export default function DatabasePage() {
         setStep("confirm")
     }
 
+    const canCompactOnline = !compactionBlockedByDisk(data, "online")
+    const canCompactOnRestart =
+        !!data?.restart_available && !compactionBlockedByDisk(data, "restart")
+    const canRunCompaction =
+        compactMode === "restart"
+            ? canCompactOnRestart
+            : compactMode === "online" && canCompactOnline
+
+    function compactSpaceHint(mode: CompactMode) {
+        if (!data) return null
+        return t("Database.Compact.NoSpace", {
+            required: formatBytes(compactionRequiredSize(data, mode)),
+            free: formatBytes(knownDiskFree(data) ?? 0),
+        })
+    }
+
+    function compactModeHint(mode: CompactMode) {
+        if (mode === "restart" && !data?.restart_available)
+            return t("Database.Mode.RestartUnavailable")
+        if (compactionBlockedByDisk(data, mode)) return compactSpaceHint(mode)
+        if (mode === "restart") return t("Database.Confirm.RestartImpactNoTime")
+        if (isIncrementalVacuum(data)) return t("Database.Compact.Incremental")
+        return t("Database.Confirm.OnlineImpactNoTime")
+    }
+
     function openCompact() {
-        setCompactMode(data?.restart_available ? "restart" : "online")
+        if (canCompactOnRestart) setCompactMode("restart")
+        else if (canCompactOnline) setCompactMode("online")
     }
 
     async function runCompaction() {
-        if (!compactMode) return
+        if (!compactMode || !canRunCompaction) return
         setSubmitting(true)
         setRestartResultMissing(false)
         try {
@@ -521,7 +553,7 @@ export default function DatabasePage() {
                                     {t("Database.Usage.DiskFree")}
                                 </dt>
                                 <dd>
-                                    {data.disk_free > 0
+                                    {knownDiskFree(data) !== null
                                         ? formatBytes(data.disk_free)
                                         : t("Database.Unknown")}
                                 </dd>
@@ -550,18 +582,37 @@ export default function DatabasePage() {
                                     </p>
                                     {canCompact(data) ? (
                                         <>
-                                            <p>
-                                                {data.restart_available
-                                                    ? t("Database.VacuumRecommended.CompactRestart")
-                                                    : t("Database.VacuumRecommended.CompactOnline")}
-                                            </p>
-                                            {data.history_available && (
-                                                <p>{t("Database.VacuumRecommended.AlsoCleanup")}</p>
+                                            {!canCompactOnline && !canCompactOnRestart ? (
+                                                <p>{compactSpaceHint("online")}</p>
+                                            ) : (
+                                                <>
+                                                    <p>
+                                                        {canCompactOnRestart
+                                                            ? t(
+                                                                  "Database.VacuumRecommended.CompactRestart",
+                                                              )
+                                                            : isIncrementalVacuum(data)
+                                                              ? t("Database.Compact.Incremental")
+                                                              : t(
+                                                                    "Database.VacuumRecommended.CompactOnline",
+                                                                )}
+                                                    </p>
+                                                    {data.history_available && (
+                                                        <p>
+                                                            {t(
+                                                                "Database.VacuumRecommended.AlsoCleanup",
+                                                            )}
+                                                        </p>
+                                                    )}
+                                                </>
                                             )}
                                             <Button
                                                 size="sm"
                                                 variant="outline"
-                                                disabled={submitting}
+                                                disabled={
+                                                    submitting ||
+                                                    (!canCompactOnline && !canCompactOnRestart)
+                                                }
                                                 onClick={openCompact}
                                             >
                                                 {t("Database.VacuumRecommended.Compact")}
@@ -949,8 +1000,12 @@ export default function DatabasePage() {
                                             className={cn(
                                                 "flex items-start gap-2 rounded-md border px-3 py-2 text-sm",
                                                 compactMode === m && "border-primary",
-                                                m === "restart" && !data?.restart_available
-                                                    ? "cursor-not-allowed opacity-60"
+                                                (
+                                                    m === "restart"
+                                                        ? !canCompactOnRestart
+                                                        : !canCompactOnline
+                                                )
+                                                    ? "cursor-not-allowed"
                                                     : "cursor-pointer",
                                             )}
                                         >
@@ -961,7 +1016,9 @@ export default function DatabasePage() {
                                                 className="mt-1"
                                                 checked={compactMode === m}
                                                 disabled={
-                                                    m === "restart" && !data?.restart_available
+                                                    m === "restart"
+                                                        ? !canCompactOnRestart
+                                                        : !canCompactOnline
                                                 }
                                                 onChange={() => setCompactMode(m)}
                                             />
@@ -969,17 +1026,7 @@ export default function DatabasePage() {
                                                 <span className="text-foreground">
                                                     {t(`Database.Mode.${m}`)}
                                                 </span>
-                                                <span className="block">
-                                                    {m === "restart" && !data?.restart_available
-                                                        ? t("Database.Mode.RestartUnavailable")
-                                                        : m === "restart"
-                                                          ? t(
-                                                                "Database.Confirm.RestartImpactNoTime",
-                                                            )
-                                                          : t(
-                                                                "Database.Confirm.OnlineImpactNoTime",
-                                                            )}
-                                                </span>
+                                                <span className="block">{compactModeHint(m)}</span>
                                             </span>
                                         </label>
                                     ))}
@@ -992,7 +1039,7 @@ export default function DatabasePage() {
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel disabled={submitting}>{t("Cancel")}</AlertDialogCancel>
-                        <Button disabled={submitting || !compactMode} onClick={runCompaction}>
+                        <Button disabled={submitting || !canRunCompaction} onClick={runCompaction}>
                             {submitting ? t("Loading") + "..." : t("Database.Compact.Run")}
                         </Button>
                     </AlertDialogFooter>

@@ -21,14 +21,12 @@ function renderTabs() {
     )
 }
 
-test("admin tabs include the database page and wrap instead of sharing fixed columns", () => {
+test("admin navigation includes the database page and scrolls on narrow screens", () => {
     mocks.auth = { profile: { role: 0 } }
     const { container } = renderTabs()
-    const list = screen.getByRole("tablist")
-    expect(list.children).toHaveLength(9)
-    // Equal columns squeeze long translations into each other.
-    expect(list.className).not.toMatch(/grid-cols-/)
-    expect(list.className).toContain("flex-wrap")
+    const navigation = screen.getByRole("navigation")
+    expect(screen.getAllByRole("link")).toHaveLength(9)
+    expect(navigation.className).toContain("overflow-x-auto")
     expect(container.querySelector('a[href="/dashboard/settings/database"]')?.textContent).toBe(
         "Database.Tab",
     )
@@ -37,6 +35,6 @@ test("admin tabs include the database page and wrap instead of sharing fixed col
 test("members only see their two tabs", () => {
     mocks.auth = { profile: { role: 1 } }
     const { container } = renderTabs()
-    expect(screen.getByRole("tablist").children).toHaveLength(2)
+    expect(screen.getAllByRole("link")).toHaveLength(2)
     expect(container.querySelector('a[href="/dashboard/settings/database"]')).toBeNull()
 })
