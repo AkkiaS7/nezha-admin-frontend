@@ -683,6 +683,7 @@
             "Unavailable": "Service monitoring history is not stored in SQLite (for example, TSDB is enabled), so the automatic cleanup does not apply.",
             "StatusOff": "Currently off: no history is deleted automatically.",
             "StatusOn": "Currently on: history older than {{days}} days is deleted on a schedule (by default every day at 03:00).",
+            "StatusInactive": "Saved: keep {{days}} days, but it does not run while service monitoring history is not stored in SQLite. It would run again if the history were stored in SQLite again; turn it off to keep that from happening.",
             "Enable": "Clean up automatically every day",
             "Retention": "Keep history for",
             "DaysUnit": "days",

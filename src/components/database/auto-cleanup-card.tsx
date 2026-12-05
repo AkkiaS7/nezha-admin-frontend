@@ -20,7 +20,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
-import { ReactNode, useState } from "react"
+import { ReactNode, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
@@ -59,13 +59,30 @@ export function AutoCleanupCard({
     const [confirming, setConfirming] = useState(false)
     const [saving, setSaving] = useState(false)
 
+    // A confirmation opened for a non-zero retention no longer applies once the
+    // history leaves SQLite: close it instead of leaving a request that the
+    // server would reject.
+    useEffect(() => {
+        if (!historyAvailable) setConfirming(false)
+    }, [historyAvailable])
+
+    // With the history outside SQLite (TSDB) a saved retention never runs, but
+    // it would come back if the history returned to SQLite: only turning it off
+    // is allowed, which the server accepts in that state.
+    const offOnly = !historyAvailable && savedDays > 0
+    const locked = (!historyAvailable && !offOnly) || saving
+
     const parsed = parseAutoRetentionDays(input)
     // null: an invalid number of days while switched on.
     const draft = enabled ? parsed : 0
-    const dirty = draft !== null && draft !== savedDays
+    // Without SQLite history the server only accepts 0, so a non-zero draft
+    // left over from before the history became unavailable cannot be saved.
+    const allowed = draft !== null && (historyAvailable || draft === 0)
+    const dirty = allowed && draft !== savedDays
     const range = { min: AUTO_RETENTION_MIN_DAYS, max: AUTO_RETENTION_MAX_DAYS }
 
     async function save(days: number) {
+        if (days !== 0 && !historyAvailable) return
         setSaving(true)
         try {
             await setHistoryRetention(days)
@@ -104,16 +121,18 @@ export function AutoCleanupCard({
                     </p>
                 )}
                 <p className="text-sm" data-testid="database-auto-status">
-                    {savedDays > 0
-                        ? t("Database.AutoCleanup.StatusOn", { days: savedDays })
-                        : t("Database.AutoCleanup.StatusOff")}
+                    {offOnly
+                        ? t("Database.AutoCleanup.StatusInactive", { days: savedDays })
+                        : savedDays > 0
+                          ? t("Database.AutoCleanup.StatusOn", { days: savedDays })
+                          : t("Database.AutoCleanup.StatusOff")}
                 </p>
-                <fieldset disabled={!historyAvailable || saving} className="space-y-3">
+                <fieldset disabled={locked} className="space-y-3">
                     <div className="flex items-center gap-3">
                         <Switch
                             id="database-auto-enabled"
                             checked={enabled}
-                            disabled={!historyAvailable || saving}
+                            disabled={locked}
                             onCheckedChange={setEnabled}
                         />
                         <Label htmlFor="database-auto-enabled">
@@ -134,6 +153,7 @@ export function AutoCleanupCard({
                                     min={AUTO_RETENTION_MIN_DAYS}
                                     max={AUTO_RETENTION_MAX_DAYS}
                                     step={1}
+                                    disabled={offOnly}
                                     value={input}
                                     onChange={(e) => setInput(e.target.value)}
                                     placeholder={t("Database.Cleanup.CustomDays", range)}
@@ -204,8 +224,8 @@ export function AutoCleanupCard({
                         <AlertDialogCancel disabled={saving}>{t("Cancel")}</AlertDialogCancel>
                         <Button
                             variant="destructive"
-                            disabled={saving || draft === null}
-                            onClick={() => draft !== null && void save(draft)}
+                            disabled={saving || !allowed}
+                            onClick={() => allowed && draft !== null && void save(draft)}
                         >
                             {saving ? t("Loading") + "..." : t("Database.AutoCleanup.ConfirmRun")}
                         </Button>
