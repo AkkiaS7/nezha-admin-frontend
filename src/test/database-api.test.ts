@@ -14,6 +14,7 @@ import {
     isAutoJob,
     isIncrementalVacuum,
     isJobRunning,
+    isJobWaiting,
     isUnsupportedError,
     jobVacuumMode,
     knownDiskFree,
@@ -173,8 +174,12 @@ test("custom retention accepts whole days from 1 to 3650 only", () => {
 test("only deleting and vacuuming count as running", () => {
     expect(isJobRunning("deleting")).toBe(true)
     expect(isJobRunning("vacuuming")).toBe(true)
-    for (const s of ["idle", "succeeded", "failed", undefined] as const) {
+    for (const s of ["idle", "succeeded", "failed", "waiting", "skipped", undefined] as const) {
         expect(isJobRunning(s)).toBe(false)
+    }
+    expect(isJobWaiting("waiting")).toBe(true)
+    for (const s of ["idle", "deleting", "skipped", undefined] as const) {
+        expect(isJobWaiting(s)).toBe(false)
     }
 })
 
@@ -423,4 +428,8 @@ test("the automatic cleanup is read from auto_job, or from job on older dashboar
     expect(anyJobRunning(u({ job: j({ state: "vacuuming" }), auto_job: j({}) }))).toBe(true)
     expect(anyJobRunning(u({ job: manual, auto_job: auto }))).toBe(false)
     expect(anyJobRunning(u({ job: manual }))).toBe(false)
+    // A waiting automatic cleanup holds no lock: the server decides whether the database is busy.
+    expect(
+        anyJobRunning(u({ job: manual, auto_job: j({ state: "waiting", trigger: "auto" }) })),
+    ).toBe(false)
 })
