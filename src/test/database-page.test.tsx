@@ -1294,6 +1294,61 @@ test("the last automatic cleanup is reported in its own card, not as a manual on
     expect(screen.queryByTestId("database-auto-running")).toBeNull()
 })
 
+test("a waiting automatic cleanup shows since when it waits, without blocking", () => {
+    usage = {
+        data: makeUsage({
+            auto_retention_days: 30,
+            auto_job: makeJob({
+                state: "waiting",
+                trigger: "auto",
+                retention_days: 30,
+                started_at: "2026-01-02T03:15:00Z",
+            }),
+        }),
+    }
+    renderPage()
+    const waiting = screen.getByTestId("database-auto-waiting")
+    expect(waiting.textContent).toContain("Database.AutoCleanup.Waiting")
+    expect(waiting.textContent).toContain("Database.AutoCleanup.WaitingSince")
+    expect(screen.queryByTestId("database-auto-running")).toBeNull()
+    expect(screen.queryByTestId("database-auto-blocking")).toBeNull()
+    expect(screen.queryByTestId("database-job-result")).toBeNull()
+    expect((screen.getByText("Database.Cleanup.Run") as HTMLButtonElement).disabled).toBe(false)
+})
+
+test("a skipped automatic cleanup shows its reason by code and when it gave up", () => {
+    const skipped = (skip_reason?: string) =>
+        makeUsage({
+            auto_retention_days: 30,
+            auto_job: makeJob({
+                state: "skipped",
+                trigger: "auto",
+                retention_days: 30,
+                skip_reason: skip_reason as DatabaseCleanupJob["skip_reason"],
+                started_at: "2026-01-02T03:15:00Z",
+                finished_at: "2026-01-02T04:15:00Z",
+            }),
+        })
+    usage = { data: skipped("database_busy") }
+    const view = renderPage()
+    const result = within(screen.getByTestId("database-auto-cleanup")).getByTestId(
+        "database-job-result",
+    )
+    expect(result.textContent).toContain("Database.Result.AutoSkipped")
+    expect(result.textContent).toContain("Database.Result.AutoSkippedDatabaseBusy")
+    expect(result.textContent).toContain("Database.Result.SkippedAt")
+    expect(result.textContent).not.toContain("Database.Result.AutoFailed")
+    view.unmount()
+
+    // an unknown reason from a newer dashboard keeps only the generic line
+    usage = { data: skipped("something_new") }
+    renderPage()
+    expect(screen.getByTestId("database-job-result").textContent).toContain(
+        "Database.Result.AutoSkipped",
+    )
+    expect(screen.queryByTestId("database-auto-skip-reason")).toBeNull()
+})
+
 test("low disk space on an incremental database blocks restarting but keeps the online reclaim", async () => {
     restartAvailable = true
     estimateExtra = { ...incrementalEstimate, size_after: 200 * 1024 * 1024 }

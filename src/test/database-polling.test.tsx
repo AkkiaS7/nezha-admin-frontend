@@ -18,7 +18,7 @@ vi.mock("react-i18next", () => ({
     useTranslation: () => ({ t: (key: string) => key }),
     initReactI18next: { type: "3rdParty", init: () => undefined },
 }))
-const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }))
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), toasts) }))
 vi.mock("@/api/database", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/api/database")>()),
@@ -640,4 +640,93 @@ test("a separate automatic cleanup is polled quickly, blocks the manual one and 
     expect(toasts.success).toHaveBeenCalledWith("Database.AutoCleanup.Finished")
     expect(screen.queryByTestId("database-auto-running")).toBeNull()
     expect(screen.queryByTestId("database-auto-blocking")).toBeNull()
+})
+
+const WAIT_START = "2000-01-02T03:15:00Z"
+
+test("a waiting automatic cleanup does not block the manual one and its skip is announced", async () => {
+    mocks.get.mockResolvedValueOnce(
+        separate(job("idle"), "waiting", { started_at: WAIT_START, deleted_rows: 0 }),
+    )
+    renderPage()
+    await tick(0)
+    expect(screen.getByTestId("database-auto-waiting")).toBeTruthy()
+    expect(screen.queryByTestId("database-auto-running")).toBeNull()
+    expect(screen.queryByTestId("database-auto-blocking")).toBeNull()
+    expect(screen.getByText("Database.Cleanup.Run")).toBeTruthy()
+
+    // polled every 10 s while waiting: not at the job rhythm, sooner than idle
+    const before = pollCalls()
+    await tick(2000)
+    expect(pollCalls()).toBe(before)
+    mocks.get.mockResolvedValue(
+        separate(job("idle"), "skipped", {
+            started_at: WAIT_START,
+            finished_at: "2000-01-02T04:15:00Z",
+            skip_reason: "database_busy",
+        }),
+    )
+    await tick(8000)
+    expect(pollCalls()).toBeGreaterThan(before)
+    expect(toasts.warning).toHaveBeenCalledWith("Database.AutoCleanup.SkippedDatabaseBusy")
+    expect(screen.queryByTestId("database-auto-waiting")).toBeNull()
+    expect(screen.getByTestId("database-job-result").textContent).toContain(
+        "Database.Result.AutoSkipped",
+    )
+    expect(screen.getByTestId("database-auto-skip-reason").textContent).toBe(
+        "Database.Result.AutoSkippedDatabaseBusy",
+    )
+})
+
+test("a waiting automatic cleanup that gets the database is watched to its end", async () => {
+    mocks.get.mockResolvedValueOnce(separate(job("idle"), "waiting", { started_at: WAIT_START }))
+    renderPage()
+    await tick(0)
+    // the wait is over: a new job with its own start time runs
+    mocks.get.mockResolvedValue(separate(job("idle"), "deleting", { deleted_rows: 10 }))
+    await tick(10000)
+    expect(screen.queryByTestId("database-auto-waiting")).toBeNull()
+    expect(screen.getByTestId("database-auto-running")).toBeTruthy()
+    mocks.get.mockResolvedValue(
+        separate(job("idle"), "succeeded", {
+            vacuum_skipped: "not_requested",
+            finished_at: "2000-01-02T04:20:00Z",
+        }),
+    )
+    await tick(2000)
+    expect(toasts.success).toHaveBeenCalledWith("Database.AutoCleanup.Finished")
+    expect(toasts.warning).not.toHaveBeenCalled()
+})
+
+test("a skipped automatic cleanup loaded with the page is not announced", async () => {
+    mocks.get.mockResolvedValue(
+        separate(job("idle"), "skipped", {
+            started_at: WAIT_START,
+            finished_at: "2000-01-02T04:15:00Z",
+            skip_reason: "database_busy",
+        }),
+    )
+    renderPage()
+    await tick(0)
+    expect(screen.getByTestId("database-job-result").textContent).toContain(
+        "Database.Result.AutoSkipped",
+    )
+    expect(toasts.warning).not.toHaveBeenCalled()
+})
+
+test("a watched skip with an unknown reason is announced with the generic text", async () => {
+    mocks.get.mockResolvedValueOnce(separate(job("idle"), "waiting", { started_at: WAIT_START }))
+    renderPage()
+    await tick(0)
+    mocks.get.mockResolvedValue(
+        separate(job("idle"), "skipped", {
+            started_at: WAIT_START,
+            finished_at: "2000-01-02T04:15:00Z",
+            skip_reason: "something_new" as DatabaseCleanupJob["skip_reason"],
+        }),
+    )
+    await tick(10000)
+    expect(toasts.warning).toHaveBeenCalledWith("Database.AutoCleanup.Skipped")
+    expect(toasts.warning).not.toHaveBeenCalledWith("Database.AutoCleanup.SkippedDatabaseBusy")
+    expect(screen.queryByTestId("database-auto-skip-reason")).toBeNull()
 })
