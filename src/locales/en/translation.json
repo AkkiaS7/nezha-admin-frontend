@@ -683,10 +683,10 @@
         },
         "AutoCleanup": {
             "Title": "Automatic cleanup",
-            "Description": "When on, the dashboard runs a cleanup on a schedule (by default every day at 03:00) with the same rules as the manual cleanup above, keeping the given number of days. It does not compact the database; the freed space is reused by later writes.",
+            "Description": "When on, the dashboard runs a cleanup on a schedule (by default every day at 03:15) with the same rules as the manual cleanup above, keeping the given number of days. It does not compact the database; the freed space is reused by later writes.",
             "Unavailable": "Service monitoring history is not stored in SQLite (for example, TSDB is enabled), so the automatic cleanup does not apply.",
             "StatusOff": "Currently off: no history is deleted automatically.",
-            "StatusOn": "Currently on: history older than {{days}} days is deleted on a schedule (by default every day at 03:00).",
+            "StatusOn": "Currently on: history older than {{days}} days is deleted on a schedule (by default every day at 03:15).",
             "StatusInactive": "Saved: keep {{days}} days, but it does not run while service monitoring history is not stored in SQLite. It would run again if the history were stored in SQLite again; turn it off to keep that from happening.",
             "Enable": "Clean up automatically every day",
             "Retention": "Keep history for",
@@ -697,12 +697,15 @@
             "Saved": "Automatic cleanup saved; deletion starts at the next scheduled run",
             "Disabled": "Automatic cleanup turned off",
             "ConfirmTitle": "Turn on the automatic cleanup?",
-            "ConfirmDescription": "From the next scheduled run (by default every day at 03:00) on, per-server service history older than {{days}} days and the history of deleted services are deleted on that schedule. Nothing is deleted right away.",
+            "ConfirmDescription": "From the next scheduled run (by default every day at 03:15) on, per-server service history older than {{days}} days and the history of deleted services are deleted on that schedule. Nothing is deleted right away.",
             "ConfirmRun": "Save",
             "Running": "Automatic cleanup running: {{rows}} records deleted so far.",
             "BlocksManual": "An automatic cleanup is running; a manual cleanup is possible after it ends.",
             "Finished": "Automatic cleanup finished",
-            "Failed": "Automatic cleanup failed"
+            "Failed": "Automatic cleanup failed",
+            "Waiting": "The automatic cleanup is due and waiting for another database task (cleanup, compaction, maintenance, backup or restore) to finish. It starts once that task ends, or is skipped if the database is still busy after an hour.",
+            "Skipped": "Automatic cleanup skipped: the database was busy",
+            "WaitingSince": "Waiting since {{time}}"
         },
         "Mode": {
             "Title": "Compaction",
@@ -754,7 +757,10 @@
             "CompactSkippedNoSpace": "The last compaction was skipped for lack of disk space; the database is unchanged. Free up space and run it again.",
             "AutoSucceeded": "The last automatic cleanup deleted {{rows}} records.",
             "AutoFailed": "The last automatic cleanup failed after deleting {{rows}} records. It runs again at the next scheduled time.",
-            "AutoNoCompaction": "The automatic cleanup does not compact the database: the freed space is reused by new data, and the weekly maintenance or a compaction shrinks the file."
+            "AutoNoCompaction": "The automatic cleanup does not compact the database: the freed space is reused by new data, and the weekly maintenance or a compaction shrinks the file.",
+            "AutoSkipped": "The last automatic cleanup was skipped; nothing was deleted. It runs again at the next scheduled time.",
+            "AutoSkippedDatabaseBusy": "Other database tasks (cleanup, compaction, maintenance, backup or restore) kept the database busy for over an hour.",
+            "SkippedAt": "Skipped at {{time}}"
         },
         "Error": {
             "Unauthorized": "Your sign-in could not be verified right now, possibly because the dashboard is busy compacting the database. Try again shortly; if it keeps happening, sign in again.",

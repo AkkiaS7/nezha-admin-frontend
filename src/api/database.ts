@@ -10,6 +10,14 @@ export type DatabaseJobState =
     | "restarting"
     | "succeeded"
     | "failed"
+    /**
+     * Automatic cleanup only: due, but waiting for another database job
+     * (cleanup, compaction, maintenance, backup, restore) to finish. It holds
+     * no lock, so it does not count as running.
+     */
+    | "waiting"
+    /** Automatic cleanup only: the database stayed busy too long; nothing was deleted. */
+    | "skipped"
 
 /** No compaction, compaction right away, or compaction while the dashboard restarts. */
 export type VacuumMode = "none" | "online" | "restart"
@@ -19,6 +27,9 @@ export type RecommendationReason = "short" | "long" | "restart_unavailable" | "i
 
 /** Who started a job; "" (idle jobs, older dashboards) means manual. */
 export type JobTrigger = "" | "manual" | "auto"
+
+/** Why an automatic cleanup was skipped (a stable code, translated by the client). */
+export type AutoSkipReason = "database_busy"
 
 /** Why the VACUUM after a cleanup did not run; "" when it ran. */
 export type VacuumSkipped = "" | "not_requested" | "insufficient_disk"
@@ -36,7 +47,13 @@ export interface DatabaseCleanupJob {
     compact_only?: boolean
     /** "auto" for the daily automatic cleanup; missing on older dashboards. */
     trigger?: JobTrigger
-    /** RFC3339, "" before the first job. */
+    /** Only on a skipped automatic cleanup; missing on older dashboards. */
+    skip_reason?: AutoSkipReason
+    /**
+     * RFC3339, "" before the first job. For a waiting or skipped automatic
+     * cleanup, started_at is when it began to wait and finished_at when it
+     * gave up ("" while waiting).
+     */
     started_at: string
     finished_at: string
     error: string
@@ -246,6 +263,11 @@ export function compactionSkippedForDisk(job: DatabaseCleanupJob): boolean {
         job.state === "succeeded" &&
         job.vacuum_skipped === "insufficient_disk"
     )
+}
+
+/** An automatic cleanup waiting for another database job; it holds no lock. */
+export function isJobWaiting(state: DatabaseJobState | undefined): boolean {
+    return state === "waiting"
 }
 
 export function isJobRunning(state: DatabaseJobState | undefined): boolean {

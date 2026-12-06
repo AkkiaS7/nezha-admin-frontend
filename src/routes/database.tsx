@@ -24,6 +24,7 @@ import {
     isAutoJob,
     isIncrementalVacuum,
     isJobRunning,
+    isJobWaiting,
     isUnsupportedError,
     jobVacuumMode,
     knownDiskFree,
@@ -73,6 +74,11 @@ const ESTIMATE_DEBOUNCE_MS = 300
  * check now and then so it shows up and the manual cleanup is disabled.
  */
 const AUTO_IDLE_POLL_MS = 30 * 1000
+/**
+ * An automatic cleanup waiting for another database job may wait up to an
+ * hour: check more often than when idle, so its start and result show up soon.
+ */
+const AUTO_WAITING_POLL_MS = 10 * 1000
 
 type RetentionChoice = (typeof RETENTION_PRESETS)[number] | "custom"
 
@@ -147,13 +153,16 @@ export default function DatabasePage() {
         },
         {
             // Poll quickly while a cleanup is in flight or its restart is
-            // awaited, slowly while an automatic cleanup may start.
+            // awaited, less often while an automatic cleanup waits for the
+            // database, slowly while one may start.
             refreshInterval: (data) =>
                 anyJobRunning(data) || awaitingRestart.current !== null
                     ? JOB_POLL_MS
-                    : data?.history_available && (data.auto_retention_days ?? 0) > 0
-                      ? AUTO_IDLE_POLL_MS
-                      : 0,
+                    : isJobWaiting(data?.auto_job?.state)
+                      ? AUTO_WAITING_POLL_MS
+                      : data?.history_available && (data.auto_retention_days ?? 0) > 0
+                        ? AUTO_IDLE_POLL_MS
+                        : 0,
             shouldRetryOnError: (e) => !isUnsupportedError(e),
         },
     )
@@ -161,6 +170,9 @@ export default function DatabasePage() {
     // The automatic cleanup, shown in its own card (auto_job, or job on older dashboards).
     const autoJob = autoJobOf(usage.data)
     const autoRunning = isJobRunning(autoJob?.state)
+    // Waiting holds no lock: the manual actions stay available, and the server
+    // answers "database busy" if another job still holds the database.
+    const autoWaiting = isJobWaiting(autoJob?.state)
     // Any job holds the maintenance lock, so either kind blocks the manual actions.
     const running = anyJobRunning(usage.data)
     // The mode of a running manual cleanup; an automatic one is shown in its own card.
@@ -217,10 +229,14 @@ export default function DatabasePage() {
     const announced = useRef("")
     const announce = useCallback(
         (j: DatabaseCleanupJob) => {
-            if (j.state !== "succeeded" && j.state !== "failed") return
+            if (j.state !== "succeeded" && j.state !== "failed" && j.state !== "skipped") return
             const id = `${j.started_at}/${j.state}`
             if (announced.current === id) return
             announced.current = id
+            if (j.state === "skipped") {
+                toast.warning(t("Database.AutoCleanup.Skipped"))
+                return
+            }
             // "succeeded" without compacting: say so, not that it worked.
             if (compactionSkippedForDisk(j)) {
                 toast.error(t("Database.Compact.SkippedNoSpace"))
@@ -247,7 +263,9 @@ export default function DatabasePage() {
         if (job.started_at !== prev.started_at || awaitingRestart.current !== null) return
         announce(job)
     }, [job, announce])
-    // The automatic cleanup kept apart (auto_job) is announced the same way.
+    // The automatic cleanup kept apart (auto_job) is announced the same way,
+    // and also when a wait for the database ends in a skip (same started_at;
+    // a wait that gets the database starts a new job with its own started_at).
     const separateAutoJob = usage.data?.auto_job
     const prevAutoJob = useRef<Pick<DatabaseCleanupJob, "state" | "started_at"> | undefined>(
         separateAutoJob,
@@ -255,7 +273,8 @@ export default function DatabasePage() {
     useEffect(() => {
         const prev = prevAutoJob.current
         prevAutoJob.current = separateAutoJob
-        if (!separateAutoJob || !prev || !isJobRunning(prev.state)) return
+        if (!separateAutoJob || !prev) return
+        if (!isJobRunning(prev.state) && !isJobWaiting(prev.state)) return
         if (separateAutoJob.started_at !== prev.started_at) return
         announce(separateAutoJob)
     }, [separateAutoJob, announce])
@@ -871,9 +890,12 @@ export default function DatabasePage() {
                             savedDays={data.auto_retention_days ?? 0}
                             historyAvailable={data.history_available}
                             runningRows={autoRunning ? autoJob?.deleted_rows : undefined}
+                            waitingSince={autoWaiting ? autoJob?.started_at : undefined}
                             result={
                                 autoJob &&
-                                (autoJob.state === "succeeded" || autoJob.state === "failed") ? (
+                                (autoJob.state === "succeeded" ||
+                                    autoJob.state === "failed" ||
+                                    autoJob.state === "skipped") ? (
                                     <JobResult job={autoJob} auto />
                                 ) : undefined
                             }
@@ -1083,6 +1105,7 @@ function JobResult({ job, auto = isAutoJob(job) }: { job: DatabaseCleanupJob; au
     const { t } = useTranslation()
     const ok = job.state === "succeeded"
     const skipped = compactionSkippedForDisk(job)
+    if (job.state === "skipped") return <AutoSkippedResult job={job} />
     return (
         <div
             role="status"
@@ -1139,6 +1162,36 @@ function JobResult({ job, auto = isAutoJob(job) }: { job: DatabaseCleanupJob; au
             {job.finished_at && (
                 <p className="text-muted-foreground mt-1 text-xs">
                     {new Date(job.finished_at).toLocaleString()}
+                </p>
+            )}
+        </div>
+    )
+}
+
+/** An automatic cleanup that gave up waiting for the database: nothing was deleted. */
+function AutoSkippedResult({ job }: { job: DatabaseCleanupJob }) {
+    const { t } = useTranslation()
+    // Decided by the stable code; an unknown reason from a newer dashboard
+    // shows only the generic line.
+    const reason =
+        job.skip_reason === "database_busy" ? t("Database.Result.AutoSkippedDatabaseBusy") : null
+    return (
+        <div
+            role="status"
+            data-testid="database-job-result"
+            className="rounded border border-amber-500/50 bg-amber-500/10 p-3 text-sm"
+        >
+            <p className="font-medium">{t("Database.Result.AutoSkipped")}</p>
+            {reason && (
+                <p className="text-muted-foreground mt-1" data-testid="database-auto-skip-reason">
+                    {reason}
+                </p>
+            )}
+            {job.finished_at && (
+                <p className="text-muted-foreground mt-1 text-xs">
+                    {t("Database.Result.SkippedAt", {
+                        time: new Date(job.finished_at).toLocaleString(),
+                    })}
                 </p>
             )}
         </div>

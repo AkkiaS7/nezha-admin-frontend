@@ -32,6 +32,8 @@ interface AutoCleanupCardProps {
     historyAvailable: boolean
     /** Rows deleted so far while an automatic cleanup runs, undefined otherwise. */
     runningRows?: number
+    /** When a due automatic cleanup began waiting for another database job, undefined otherwise. */
+    waitingSince?: string
     /** The result of the last automatic cleanup, if any. */
     result?: ReactNode
     onSaved: (days: number) => void
@@ -47,6 +49,7 @@ export function AutoCleanupCard({
     savedDays,
     historyAvailable,
     runningRows,
+    waitingSince,
     result,
     onSaved,
     errorText,
@@ -190,6 +193,18 @@ export function AutoCleanupCard({
                             rows: runningRows.toLocaleString(),
                         })}
                     </p>
+                )}
+                {waitingSince !== undefined && (
+                    <div className="space-y-1 text-sm" data-testid="database-auto-waiting">
+                        <p>{t("Database.AutoCleanup.Waiting")}</p>
+                        {waitingSince && (
+                            <p className="text-muted-foreground text-xs">
+                                {t("Database.AutoCleanup.WaitingSince", {
+                                    time: new Date(waitingSince).toLocaleString(),
+                                })}
+                            </p>
+                        )}
+                    </div>
                 )}
                 {result}
             </CardContent>
