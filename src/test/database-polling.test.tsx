@@ -668,7 +668,7 @@ test("a waiting automatic cleanup does not block the manual one and its skip is 
     )
     await tick(8000)
     expect(pollCalls()).toBeGreaterThan(before)
-    expect(toasts.warning).toHaveBeenCalledWith("Database.AutoCleanup.Skipped")
+    expect(toasts.warning).toHaveBeenCalledWith("Database.AutoCleanup.SkippedDatabaseBusy")
     expect(screen.queryByTestId("database-auto-waiting")).toBeNull()
     expect(screen.getByTestId("database-job-result").textContent).toContain(
         "Database.Result.AutoSkipped",
@@ -712,4 +712,21 @@ test("a skipped automatic cleanup loaded with the page is not announced", async 
         "Database.Result.AutoSkipped",
     )
     expect(toasts.warning).not.toHaveBeenCalled()
+})
+
+test("a watched skip with an unknown reason is announced with the generic text", async () => {
+    mocks.get.mockResolvedValueOnce(separate(job("idle"), "waiting", { started_at: WAIT_START }))
+    renderPage()
+    await tick(0)
+    mocks.get.mockResolvedValue(
+        separate(job("idle"), "skipped", {
+            started_at: WAIT_START,
+            finished_at: "2000-01-02T04:15:00Z",
+            skip_reason: "something_new" as DatabaseCleanupJob["skip_reason"],
+        }),
+    )
+    await tick(10000)
+    expect(toasts.warning).toHaveBeenCalledWith("Database.AutoCleanup.Skipped")
+    expect(toasts.warning).not.toHaveBeenCalledWith("Database.AutoCleanup.SkippedDatabaseBusy")
+    expect(screen.queryByTestId("database-auto-skip-reason")).toBeNull()
 })

@@ -234,7 +234,14 @@ export default function DatabasePage() {
             if (announced.current === id) return
             announced.current = id
             if (j.state === "skipped") {
-                toast.warning(t("Database.AutoCleanup.Skipped"))
+                // The reason by its stable code; an unknown or missing one gets the generic text.
+                toast.warning(
+                    t(
+                        j.skip_reason === "database_busy"
+                            ? "Database.AutoCleanup.SkippedDatabaseBusy"
+                            : "Database.AutoCleanup.Skipped",
+                    ),
+                )
                 return
             }
             // "succeeded" without compacting: say so, not that it worked.

@@ -703,8 +703,9 @@
             "BlocksManual": "An automatic cleanup is running; a manual cleanup is possible after it ends.",
             "Finished": "Automatic cleanup finished",
             "Failed": "Automatic cleanup failed",
-            "Waiting": "The automatic cleanup is due and waiting for another database task (cleanup, compaction, maintenance, backup or restore) to finish. It starts once that task ends, or is skipped if the database is still busy after an hour.",
-            "Skipped": "Automatic cleanup skipped: the database was busy",
+            "Waiting": "The automatic cleanup is waiting for other database tasks to finish. It waits up to 1 hour.",
+            "Skipped": "Automatic cleanup skipped; nothing was deleted",
+            "SkippedDatabaseBusy": "Automatic cleanup skipped: the database was busy",
             "WaitingSince": "Waiting since {{time}}"
         },
         "Mode": {
@@ -758,7 +759,7 @@
             "AutoSucceeded": "The last automatic cleanup deleted {{rows}} records.",
             "AutoFailed": "The last automatic cleanup failed after deleting {{rows}} records. It runs again at the next scheduled time.",
             "AutoNoCompaction": "The automatic cleanup does not compact the database: the freed space is reused by new data, and the weekly maintenance or a compaction shrinks the file.",
-            "AutoSkipped": "The last automatic cleanup was skipped; nothing was deleted. It runs again at the next scheduled time.",
+            "AutoSkipped": "The last automatic cleanup was skipped; nothing was deleted.",
             "AutoSkippedDatabaseBusy": "Other database tasks (cleanup, compaction, maintenance, backup or restore) kept the database busy for over an hour.",
             "SkippedAt": "Skipped at {{time}}"
         },
